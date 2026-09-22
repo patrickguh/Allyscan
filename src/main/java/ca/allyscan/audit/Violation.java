@@ -53,6 +53,8 @@ public class Violation {
     }
 
     public UUID getId() { return id; }
+    // Package-private so it isn't serialized into the violations JSON.
+    UUID pageId() { return page.getId(); }
     public String getRuleId() { return ruleId; }
     public String getImpact() { return impact; }
     public String getHelpText() { return helpText; }

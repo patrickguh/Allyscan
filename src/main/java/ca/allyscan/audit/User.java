@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -31,6 +32,8 @@ public class User {
 
     public UUID getId() { return id; }
     public String getEmail() { return email; }
+    // Never serialized, even if a User ends up in a JSON response some other way.
+    @JsonIgnore
     public String getPasswordHash() { return passwordHash; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
 

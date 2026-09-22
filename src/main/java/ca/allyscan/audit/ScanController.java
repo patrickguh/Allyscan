@@ -62,7 +62,7 @@ public class ScanController {
         if (owner == null) {
             return List.of();
         }
-        return scanJobRepository.findByOwnerId(owner.getId());
+        return scanJobRepository.findByOwnerIdOrderByCreatedAtDesc(owner.getId());
     }
 
     @GetMapping("/scans/{id}")
@@ -70,11 +70,20 @@ public class ScanController {
         return requireViewable(id, authentication);
     }
 
+    public record ScanStatusView(UUID id, String status, long pagesDone, Integer pagesTotal) { }
+
+    /** Polled by the report page while a scan runs. Deliberately does not call
+     *  recordAnonymousView - polling must not spend an anonymous scan's single view. */
+    @GetMapping("/scans/{id}/status")
+    public ScanStatusView getScanStatus(@PathVariable UUID id, Authentication authentication) {
+        ScanJob job = requireViewable(id, authentication);
+        return new ScanStatusView(job.getId(), job.getStatus().name(),
+                pageRepository.countByScanJobId(id), job.getPagesTotal());
+    }
+
     @GetMapping("/scans/{id}/violations")
     public List<Violation> getViolations(@PathVariable UUID id, Authentication authentication) {
         requireViewable(id, authentication);
-        return pageRepository.findByScanJobId(id).stream()
-                .flatMap(page -> violationRepository.findByPageId(page.getId()).stream())
-                .toList();
+        return violationRepository.findByScanJobId(id);
     }
 }

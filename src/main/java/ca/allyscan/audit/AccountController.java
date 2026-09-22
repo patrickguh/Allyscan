@@ -11,8 +11,6 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
-import java.util.Comparator;
-import java.util.List;
 
 @Controller
 public class AccountController {
@@ -100,9 +98,7 @@ public class AccountController {
     @GetMapping("/account/scans")
     public String myScans(Authentication authentication, Model model) {
         User user = userRepository.findByEmail(authentication.getName()).orElseThrow();
-        List<ScanJob> jobs = scanJobRepository.findByOwnerId(user.getId());
-        jobs.sort(Comparator.comparing(ScanJob::getCreatedAt).reversed());
-        model.addAttribute("jobs", jobs);
+        model.addAttribute("jobs", scanJobRepository.findByOwnerIdOrderByCreatedAtDesc(user.getId()));
         model.addAttribute("userEmail", user.getEmail());
         return "my-scans";
     }

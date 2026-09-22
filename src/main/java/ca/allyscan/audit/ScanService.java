@@ -1,19 +1,16 @@
 package ca.allyscan.audit;
 
-import com.deque.html.axecore.playwright.AxeBuilder;
-import com.deque.html.axecore.results.AxeResults;
-import com.microsoft.playwright.Browser;
-import com.microsoft.playwright.Playwright;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.time.OffsetDateTime;
 import java.util.Optional;
-import ca.allyscan.audit.ScanStatus;
+import java.util.stream.Collectors;
 
 @Service
 public class ScanService {
@@ -48,31 +45,39 @@ public class ScanService {
     @Transactional
     public Optional<ScanJob> claimNextJob() {
         return scanJobRepository.claimNextQueued().map(job -> {
-            job.setStatus(ScanStatus.RUNNING);
-            job.setStartedAt(OffsetDateTime.now());
+            job.markRunning();
             return job;
         });
     }
 
-    public List<String> discoverPages(String rootUrl) {
-        return siteCrawler.discover(rootUrl);
+    /** Every page of a job with its violations - two queries total, however many pages there are. */
+    @Transactional(readOnly = true)
+    public List<PageReport> pageReports(UUID jobId) {
+        Map<UUID, List<Violation>> violationsByPage = violationRepository.findByScanJobId(jobId).stream()
+                .collect(Collectors.groupingBy(Violation::pageId));
+        return pageRepository.findByScanJobIdOrderByScannedAtAsc(jobId).stream()
+                .map(page -> new PageReport(page, violationsByPage.getOrDefault(page.getId(), List.of())))
+                .toList();
     }
 
-    public PageScanResult runAxeOn(String url) {          // was private
-        try (Playwright playwright = Playwright.create()) {
-            Browser browser = playwright.chromium().launch();
-            com.microsoft.playwright.Page browserPage = browser.newPage();
-            browserPage.navigate(url);
-            String title = browserPage.title();
-            AxeResults results = new AxeBuilder(browserPage).analyze();
-            browser.close();
-            return new PageScanResult(title, results);
-        }
+    public List<String> discoverPages(PageScanner scanner, String rootUrl) {
+        return siteCrawler.discover(scanner, rootUrl);
+    }
+
+    /** Caller must close it - one browser is reused for every page of the scan. */
+    public PageScanner openScanner() {
+        return new PageScanner();
+    }
+
+    @Transactional
+    public void recordDiscoveredPageCount(UUID jobId, int total) {
+        scanJobRepository.findById(jobId).orElseThrow().setPagesTotal(total);
     }
 
     @Transactional
     public void storeResults(UUID jobId, String url, PageScanResult scanResult) {
-        ScanJob job = scanJobRepository.findById(jobId).orElseThrow();
+        // A reference is enough to set the foreign key; no need to SELECT the job for every page.
+        ScanJob job = scanJobRepository.getReferenceById(jobId);
         Page page = pageRepository.save(new Page(job, url, scanResult.title()));
 
         List<Violation> toSave = new ArrayList<>();
@@ -125,19 +130,17 @@ public class ScanService {
 
     @Transactional
     public void purgeAnonymousScans(Duration retention) {
-        OffsetDateTime cutoff = OffsetDateTime.now().minus(retention);
-        scanJobRepository.findByOwnerIsNullAndIsExampleFalse().forEach(job -> {
-            boolean alreadyShown = job.getViewedAt() != null;
-            boolean abandoned = job.getCreatedAt().isBefore(cutoff);
-            if (alreadyShown || abandoned) {
-                scanJobRepository.delete(job);
-            }
-        });
+        // Already shown once, or abandoned before anyone looked.
+        scanJobRepository.deleteExpiredAnonymous(OffsetDateTime.now().minus(retention));
     }
 
     private void retryOrFail(ScanJob job, String message) {
         job.incrementAttempts();
         if (job.getAttempts() < MAX_ATTEMPTS) {
+            // Drop whatever the failed attempt managed to store, or the retry
+            // would append a second copy of those pages to the report.
+            pageRepository.deleteByScanJobId(job.getId());
+            job.setPagesTotal(null);
             job.markQueued();
         } else {
             job.markFailed(message);

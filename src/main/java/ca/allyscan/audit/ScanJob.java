@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -43,6 +44,10 @@ public class ScanJob {
     @Column(name = "viewed_at")
     private OffsetDateTime viewedAt;
 
+    /** How many pages the crawler found, so a running scan can show real progress. */
+    @Column(name = "pages_total")
+    private Integer pagesTotal;
+
     protected ScanJob() { }          // required by JPA
 
     public ScanJob(String rootUrl) {
@@ -58,9 +63,14 @@ public class ScanJob {
 
     public UUID getId() { return id; }
     public String getRootUrl() { return rootUrl; }
+    // Kept out of the JSON API: it's a lazy proxy there (a 500), and would expose the owner's account if loaded.
+    @JsonIgnore
     public User getOwner() { return owner; }
     public boolean isExample() { return isExample; }
     public OffsetDateTime getViewedAt() { return viewedAt; }
+    public Integer getPagesTotal() { return pagesTotal; }
+
+    public void setPagesTotal(Integer pagesTotal) { this.pagesTotal = pagesTotal; }
 
     public boolean isAnonymous() {
         return owner == null && !isExample;
