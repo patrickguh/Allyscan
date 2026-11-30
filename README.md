@@ -64,11 +64,29 @@ Key decisions and why:
   that trap.
 - **Retry + reaper, not just try/once.** `attempts` tracks retries (max 3
   before `FAILED`); `reapStaleRunningJobs` recovers jobs stuck in `RUNNING`
-  for more than 5 minutes, which happens if a worker crashes mid-scan.
+  for more than 15 minutes, which happens if a worker crashes mid-scan.
 - **WCAG criteria come from axe-core's own tags.** axe tags each rule with
   compact criterion tags (`wcag143` → 1.4.3, `wcag1410` → 1.4.10);
   `WcagCriterion` parses them and sorts numerically, so the report's index
   uses the spec's own numbering instead of a hand-maintained rule map.
+- **The scanner refuses private and internal addresses (SSRF protection).**
+  Allyscan fetches URLs strangers type in, from inside its own network, so
+  `UrlGuard` resolves every host and rejects loopback, private, link-local
+  (cloud metadata) and unique-local (Fly's `fdaa::` network) addresses. It
+  checks at three points: on submit (a friendly error), again when the worker
+  starts (DNS may have changed), and on every request the browser makes —
+  scripts, images and WebSockets included. Redirects are followed one hop at a
+  time in jsoup and checked; in Chromium a redirect into a private address
+  discards that page's results, so nothing from it reaches the report.
+- **Scans are rate-limited per person, in memory.** Each scan holds the single
+  worker and a headless Chromium for a minute or two, so `ScanRateLimiter`
+  allows 5 scans an hour per visitor without an account (by IP) and 20 per
+  account, using a sliding window rather than a per-clock-hour counter. The
+  visitor's IP comes from Fly's `Fly-Client-IP` header, not the spoofable
+  `X-Forwarded-For`, and IPv6 addresses are grouped by /64 so one home network
+  can't rotate addresses. Counts live in memory because there's exactly one
+  machine; a restart just gives everyone a fresh hour. The API answers `429`
+  with `Retry-After`.
 - **Anonymous scans are actually deleted, not just hidden.** A scan run
   without an account is a one-time view — `AnonymousScanCleanup` purges
   anonymous jobs (cascading to their pages/violations) after 1 hour. It's not

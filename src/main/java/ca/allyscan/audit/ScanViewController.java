@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,13 +30,16 @@ public class ScanViewController {
     private final ScanService scanService;
     private final ScanJobRepository scanJobRepository;
     private final UserRepository userRepository;
+    private final ScanRateLimiter scanRateLimiter;
 
     public ScanViewController(ScanService scanService,
                               ScanJobRepository scanJobRepository,
-                              UserRepository userRepository) {
+                              UserRepository userRepository,
+                              ScanRateLimiter scanRateLimiter) {
         this.scanService = scanService;
         this.scanJobRepository = scanJobRepository;
         this.userRepository = userRepository;
+        this.scanRateLimiter = scanRateLimiter;
     }
 
     private User currentUser(Authentication authentication) {
@@ -127,16 +132,24 @@ public class ScanViewController {
     }
 
     @PostMapping("/guest-scan")
-    public String guestScan(@RequestParam String url) {
-        ScanJob job = scanService.enqueue(url);
-        return "redirect:/scans/" + job.getId() + "/report";
+    public String guestScan(@RequestParam String url, HttpServletRequest request,
+                            RedirectAttributes redirectAttributes) {
+        try {
+            scanRateLimiter.checkAndRecord(null, request);
+            ScanJob job = scanService.enqueue(url);
+            return "redirect:/scans/" + job.getId() + "/report";
+        } catch (UrlGuard.BlockedUrlException | ScanRateLimiter.RateLimitedException e) {
+            redirectAttributes.addFlashAttribute("scanError", e.getMessage());
+            return "redirect:/#scan";
+        }
     }
 
     /** Re-runs the same URL as a brand new job. Someone else's saved scan is off
      *  limits, but re-queueing a URL you can already read is no different from
      *  typing it into the form yourself. */
     @PostMapping("/scans/{id}/rescan")
-    public String rescan(@PathVariable UUID id, Authentication authentication) {
+    public String rescan(@PathVariable UUID id, Authentication authentication,
+                         HttpServletRequest request, RedirectAttributes redirectAttributes) {
         ScanJob job = scanJobRepository.findById(id).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         User viewer = currentUser(authentication);
@@ -146,10 +159,17 @@ public class ScanViewController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
 
-        ScanJob fresh = viewer != null
-                ? scanService.enqueue(job.getRootUrl(), viewer)
-                : scanService.enqueue(job.getRootUrl());
-        return "redirect:/scans/" + fresh.getId() + "/report";
+        try {
+            scanRateLimiter.checkAndRecord(viewer, request);
+            ScanJob fresh = viewer != null
+                    ? scanService.enqueue(job.getRootUrl(), viewer)
+                    : scanService.enqueue(job.getRootUrl());
+            return "redirect:/scans/" + fresh.getId() + "/report";
+        } catch (UrlGuard.BlockedUrlException | ScanRateLimiter.RateLimitedException e) {
+            // Blocked: e.g. a scan from before the SSRF check existed, or its DNS has since changed.
+            redirectAttributes.addFlashAttribute("scanError", e.getMessage());
+            return "redirect:/#scan";
+        }
     }
 
     @GetMapping(value = "/scans/{id}/report.csv", produces = "text/csv")

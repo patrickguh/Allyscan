@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
@@ -25,13 +26,16 @@ public class AccountController {
     private final ScanService scanService;
     private final PasswordResetCodeRepository passwordResetCodeRepository;
     private final EmailService emailService;
+    private final ScanRateLimiter scanRateLimiter;
 
     public AccountController(UserRepository userRepository,
                              PasswordEncoder passwordEncoder,
                              ScanJobRepository scanJobRepository,
                              ScanService scanService,
                              PasswordResetCodeRepository passwordResetCodeRepository,
-                             EmailService emailService) {
+                             EmailService emailService,
+                             ScanRateLimiter scanRateLimiter) {
+        this.scanRateLimiter = scanRateLimiter;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.scanJobRepository = scanJobRepository;
@@ -105,10 +109,15 @@ public class AccountController {
 
     @PostMapping("/account/scans")
     public String submitScan(@RequestParam String url, Authentication authentication,
-                             RedirectAttributes redirectAttributes) {
+                             HttpServletRequest request, RedirectAttributes redirectAttributes) {
         User user = userRepository.findByEmail(authentication.getName()).orElseThrow();
-        ScanJob job = scanService.enqueue(url, user);
-        redirectAttributes.addFlashAttribute("submittedId", job.getId());
+        try {
+            scanRateLimiter.checkAndRecord(user, request);
+            ScanJob job = scanService.enqueue(url, user);
+            redirectAttributes.addFlashAttribute("submittedId", job.getId());
+        } catch (UrlGuard.BlockedUrlException | ScanRateLimiter.RateLimitedException e) {
+            redirectAttributes.addFlashAttribute("scanError", e.getMessage());
+        }
         return "redirect:/account/scans";
     }
 

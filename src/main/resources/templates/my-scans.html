@@ -19,6 +19,7 @@
         </div>
         <div class="box stack">
           <div class="notice" role="status" th:if="${submittedId}"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg><p>Scan queued. It appears below and updates by itself once a worker picks it up.</p></div>
+          <div class="notice notice--error" role="alert" th:if="${scanError}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><p th:text="${scanError}">That address can't be scanned.</p></div>
           <form class="form form--1" method="post" th:action="@{/account/scans}" aria-label="Start a new scan">
             <div class="field field--full">
               <label for="url">Website address</label>

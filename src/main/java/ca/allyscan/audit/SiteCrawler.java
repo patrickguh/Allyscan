@@ -24,6 +24,7 @@ public class SiteCrawler {
 
     private static final int MAX_PAGES = 20;
     private static final int TIMEOUT_MILLIS = 10_000;
+    private static final int MAX_REDIRECTS = 10;
     private static final String USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/120.0.0.0 Safari/537.36";
@@ -37,6 +38,9 @@ public class SiteCrawler {
             if (rootUri.getHost() == null) {
                 throw new IllegalArgumentException("no host in " + root);
             }
+            // Checked again here, not just at enqueue: a domain's DNS can be
+            // changed to a private address in the minutes the job sat in the queue.
+            UrlGuard.requirePublicHttpUrl(root);
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(describeFetchFailure(root, e), e);
         }
@@ -87,12 +91,7 @@ public class SiteCrawler {
     private static RobotsRules robotsFor(URI rootUri) {
         String robotsUrl = rootUri.getScheme() + "://" + rootUri.getRawAuthority() + "/robots.txt";
         try {
-            Connection.Response response = Jsoup.connect(robotsUrl)
-                    .userAgent(USER_AGENT)
-                    .timeout(TIMEOUT_MILLIS)
-                    .ignoreContentType(true)
-                    .ignoreHttpErrors(true)
-                    .execute();
+            Connection.Response response = fetchGuarded(robotsUrl);
             // Anything but a 200 is a missing file or a block page, never rules.
             return response.statusCode() == 200
                     ? RobotsRules.parse(response.body())
@@ -115,17 +114,54 @@ public class SiteCrawler {
     private static List<String> linksOn(PageScanner scanner, String url) {
         try {
             return jsoupLinks(url);
+        } catch (UrlGuard.BlockedUrlException blocked) {
+            throw blocked; // the browser would refuse it too - no point asking
         } catch (Exception plainHttpRejected) {
             return scanner.linksOn(url);
         }
     }
 
     private static List<String> jsoupLinks(String url) throws IOException {
-        Document doc = Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MILLIS)
-                .get();
+        Connection.Response response = fetchGuarded(url);
+        if (response.statusCode() >= 400) {
+            throw new HttpStatusException("HTTP error fetching URL", response.statusCode(), url);
+        }
+        String contentType = response.contentType();
+        if (contentType != null && !contentType.toLowerCase().contains("html")) {
+            throw new UnsupportedMimeTypeException("Not an HTML page", contentType, url);
+        }
+        Document doc = response.parse();
         return doc.select("a[href]").stream().map(link -> link.absUrl("href")).toList();
+    }
+
+    /**
+     * GET with redirects followed by hand, checking each hop with {@link UrlGuard}.
+     * jsoup's own redirect-following would go wherever a Location header says,
+     * including http://localhost/, without asking us first.
+     */
+    private static Connection.Response fetchGuarded(String url) throws IOException {
+        String current = url;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            UrlGuard.requirePublicHttpUrl(current);
+            Connection.Response response = Jsoup.connect(current)
+                    .userAgent(USER_AGENT)
+                    .timeout(TIMEOUT_MILLIS)
+                    .followRedirects(false)
+                    .ignoreHttpErrors(true)
+                    .ignoreContentType(true)
+                    .execute();
+            int status = response.statusCode();
+            String location = response.header("Location");
+            if (status < 300 || status >= 400 || location == null) {
+                return response;
+            }
+            try {
+                current = URI.create(current).resolve(location.strip()).toString();
+            } catch (IllegalArgumentException badLocation) {
+                throw new IOException("Redirected to an unreadable address: " + location);
+            }
+        }
+        throw new IOException("Too many redirects starting from " + url);
     }
 
     private static void enqueueCrawlableLinks(List<String> links, String host, RobotsRules robots,
@@ -148,6 +184,9 @@ public class SiteCrawler {
     }
 
     private static String describeFetchFailure(String url, Exception cause) {
+        if (cause instanceof UrlGuard.BlockedUrlException blocked) {
+            return blocked.getMessage();
+        }
         String prefix = "Couldn't read " + url + " — ";
         String blockedAdvice = " If you own this site, allow the scanner through your bot"
                 + " protection or scan a staging copy instead.";

@@ -32,14 +32,18 @@ public class ScanService {
         this.siteCrawler = siteCrawler;
     }
 
+    /** @throws UrlGuard.BlockedUrlException if the URL isn't a public http(s) site. */
     @Transactional
     public ScanJob enqueue(String url) {
-        return scanJobRepository.save(new ScanJob(url));
+        UrlGuard.requirePublicHttpUrl(url);
+        return scanJobRepository.save(new ScanJob(url.strip()));
     }
 
+    /** @throws UrlGuard.BlockedUrlException if the URL isn't a public http(s) site. */
     @Transactional
     public ScanJob enqueue(String url, User owner) {
-        return scanJobRepository.save(new ScanJob(url, owner));
+        UrlGuard.requirePublicHttpUrl(url);
+        return scanJobRepository.save(new ScanJob(url.strip(), owner));
     }
 
     @Transactional

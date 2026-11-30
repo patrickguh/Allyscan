@@ -6,19 +6,37 @@ import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.ServiceWorkerPolicy;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * One Chromium instance reused for every page in a scan. Launching a browser per
  * page cost roughly a minute each; a whole 20-page crawl now pays that once.
+ *
+ * Every page it opens is guarded: a public site's own scripts, images or
+ * redirects could otherwise make our browser fetch an internal address and
+ * paste the answer into the DOM, which then lands in the report.
  */
 public class PageScanner implements AutoCloseable {
 
     private static final double NAVIGATION_TIMEOUT_MILLIS = 30_000;
+    private static final Set<String> HEAVY_ASSET_TYPES = Set.of("image", "media", "font");
+
+    // scheme://[user@]host - Chromium hands us normalized URLs, so this is enough to find the host.
+    private static final Pattern NETWORK_URL =
+            Pattern.compile("^(?i)(https?|wss?)://(?:[^@/?#]*@)?(\\[[^\\]]+]|[^:/?#]+)");
 
     private final Playwright playwright;
     private final Browser browser;
+    // A page pulls dozens of resources from the same few hosts; resolve each host once per scan.
+    private final Map<String, Boolean> hostIsPublic = new ConcurrentHashMap<>();
 
     PageScanner() {
         this.playwright = Playwright.create();
@@ -26,9 +44,11 @@ public class PageScanner implements AutoCloseable {
     }
 
     public PageScanResult scan(String url) {
-        Page page = browser.newPage();
+        GuardedPage guarded = openGuardedPage(false);
+        Page page = guarded.page();
         try {
             page.navigate(url, new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MILLIS));
+            guarded.throwIfRedirectBlocked();
             String title = page.title();
             AxeResults results = new AxeBuilder(page).analyze();
             return new PageScanResult(title, results);
@@ -40,24 +60,84 @@ public class PageScanner implements AutoCloseable {
     /** Absolute hrefs on the page, as a real browser sees them once scripts have run. */
     @SuppressWarnings("unchecked")
     public List<String> linksOn(String url) {
-        Page page = browser.newPage();
+        // Only the DOM matters for finding links, so don't wait on heavy assets.
+        GuardedPage guarded = openGuardedPage(true);
+        Page page = guarded.page();
         try {
-            // Only the DOM matters for finding links, so don't wait on heavy assets.
-            page.route("**/*", route -> {
-                String type = route.request().resourceType();
-                if (type.equals("image") || type.equals("media") || type.equals("font")) {
-                    route.abort();
-                } else {
-                    route.resume();
-                }
-            });
             Response response = page.navigate(url, new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MILLIS));
+            guarded.throwIfRedirectBlocked();
             if (response != null && !response.ok()) {
                 throw new HttpStatusFailure(response.status());
             }
             return (List<String>) page.locator("a[href]").evaluateAll("els => els.map(e => e.href)");
         } finally {
             page.close();
+        }
+    }
+
+    private GuardedPage openGuardedPage(boolean skipHeavyAssets) {
+        // Requests a service worker answers never reach page.route(), so turn them off.
+        Page page = browser.newPage(new Browser.NewPageOptions().setServiceWorkers(ServiceWorkerPolicy.BLOCK));
+        AtomicReference<String> blockedRedirect = new AtomicReference<>();
+
+        page.route("**/*", route -> {
+            String requestUrl = route.request().url();
+            if (!isAllowed(requestUrl)) {
+                route.abort("blockedbyclient");
+            } else if (skipHeavyAssets && HEAVY_ASSET_TYPES.contains(route.request().resourceType())) {
+                route.abort();
+            } else {
+                route.resume();
+            }
+        });
+
+        page.routeWebSocket(Pattern.compile(".*"), ws -> {
+            if (isAllowed(ws.url())) {
+                ws.connectToServer();
+            } else {
+                ws.close();
+            }
+        });
+
+        // page.route() only sees the first hop of a redirect chain, so a public URL
+        // answering "302 -> http://169.254.169.254/" slips past it. The browser has
+        // already sent that request by the time we hear about it, but we can still
+        // refuse to read the page, so nothing from it reaches the report.
+        page.onRequest(request -> {
+            if (request.redirectedFrom() != null && !isAllowed(request.url())) {
+                blockedRedirect.compareAndSet(null, request.url());
+            }
+        });
+
+        return new GuardedPage(page, blockedRedirect);
+    }
+
+    /** Non-network URLs (data:, blob:, about:) are fine; network URLs must resolve to public hosts. */
+    boolean isAllowed(String url) {
+        if (url.startsWith("data:") || url.startsWith("blob:") || url.startsWith("about:")) {
+            return true;
+        }
+        Matcher m = NETWORK_URL.matcher(url);
+        if (!m.find()) {
+            return false; // a network scheme we don't recognize - refuse rather than guess
+        }
+        return hostIsPublic.computeIfAbsent(m.group(2).toLowerCase(), host -> {
+            try {
+                UrlGuard.requirePublicHost(host);
+                return true;
+            } catch (UrlGuard.BlockedUrlException e) {
+                return false;
+            }
+        });
+    }
+
+    private record GuardedPage(Page page, AtomicReference<String> blockedRedirect) {
+        void throwIfRedirectBlocked() {
+            String target = blockedRedirect.get();
+            if (target != null) {
+                throw new UrlGuard.BlockedUrlException(
+                        "This page redirected to a private or internal address, so it wasn't scanned.");
+            }
         }
     }
 
