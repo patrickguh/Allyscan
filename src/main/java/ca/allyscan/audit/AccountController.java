@@ -1,7 +1,10 @@
 package ca.allyscan.audit;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.session.SessionInformation;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -10,37 +13,45 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
-import java.security.SecureRandom;
-import java.time.OffsetDateTime;
+import java.nio.charset.StandardCharsets;
+import java.util.function.BooleanSupplier;
 
 @Controller
 public class AccountController {
 
     private static final int MIN_PASSWORD_LENGTH = 8;
-    private static final int RESET_CODE_VALID_MINUTES = 15;
-    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int MAX_PASSWORD_BYTES = 72; // BCrypt can't hash more
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final ScanJobRepository scanJobRepository;
     private final ScanService scanService;
-    private final PasswordResetCodeRepository passwordResetCodeRepository;
+    private final AccountService accountService;
+    private final PasswordResetService passwordResetService;
     private final EmailService emailService;
     private final ScanRateLimiter scanRateLimiter;
+    private final AccountThrottle accountThrottle;
+    private final SessionRegistry sessionRegistry;
 
     public AccountController(UserRepository userRepository,
                              PasswordEncoder passwordEncoder,
                              ScanJobRepository scanJobRepository,
                              ScanService scanService,
-                             PasswordResetCodeRepository passwordResetCodeRepository,
+                             AccountService accountService,
+                             PasswordResetService passwordResetService,
                              EmailService emailService,
-                             ScanRateLimiter scanRateLimiter) {
+                             ScanRateLimiter scanRateLimiter,
+                             AccountThrottle accountThrottle,
+                             SessionRegistry sessionRegistry) {
         this.scanRateLimiter = scanRateLimiter;
+        this.accountThrottle = accountThrottle;
+        this.sessionRegistry = sessionRegistry;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.scanJobRepository = scanJobRepository;
         this.scanService = scanService;
-        this.passwordResetCodeRepository = passwordResetCodeRepository;
+        this.accountService = accountService;
+        this.passwordResetService = passwordResetService;
         this.emailService = emailService;
     }
 
@@ -61,20 +72,16 @@ public class AccountController {
                            @RequestParam("confirm-password") String confirmPassword,
                            RedirectAttributes redirectAttributes,
                            Model model) {
-        String normalizedEmail = email == null ? "" : email.strip().toLowerCase();
+        String normalizedEmail = User.normalizeEmail(email);
 
         if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) {
             model.addAttribute("error", "Enter a valid email address.");
             model.addAttribute("email", email);
             return "register";
         }
-        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
-            model.addAttribute("error", "Password must be at least " + MIN_PASSWORD_LENGTH + " characters.");
-            model.addAttribute("email", email);
-            return "register";
-        }
-        if (!password.equals(confirmPassword)) {
-            model.addAttribute("error", "Passwords do not match.");
+        String passwordProblem = passwordProblem(password, confirmPassword);
+        if (passwordProblem != null) {
+            model.addAttribute("error", passwordProblem);
             model.addAttribute("email", email);
             return "register";
         }
@@ -97,6 +104,58 @@ public class AccountController {
             model.addAttribute("userEmail", authentication.getName());
         }
         return "settings";
+    }
+
+    @PostMapping("/account/password")
+    public String changePassword(@RequestParam("current-password") String currentPassword,
+                                 @RequestParam String password,
+                                 @RequestParam("confirm-password") String confirmPassword,
+                                 Authentication authentication, HttpServletRequest request,
+                                 RedirectAttributes redirectAttributes) {
+        String email = authentication.getName();
+        String problem = passwordProblem(password, confirmPassword);
+        if (problem == null) {
+            problem = confirmWithPassword(request, email,
+                    () -> accountService.changePassword(email, currentPassword, password));
+        }
+        if (problem != null) {
+            redirectAttributes.addFlashAttribute("passwordError", problem);
+            return "redirect:/settings#password-h";
+        }
+
+        signOutEverywhereExcept(request.getSession().getId(), email);
+        request.changeSessionId(); // in case someone else had a copy of this session's cookie
+        redirectAttributes.addFlashAttribute("passwordChanged", true);
+        return "redirect:/settings#password-h";
+    }
+
+    @PostMapping("/account/delete")
+    public String deleteAccount(@RequestParam String password,
+                                Authentication authentication, HttpServletRequest request,
+                                RedirectAttributes redirectAttributes) throws ServletException {
+        String email = authentication.getName();
+        String problem = confirmWithPassword(request, email, () -> accountService.deleteAccount(email, password));
+        if (problem != null) {
+            redirectAttributes.addFlashAttribute("deleteError", problem);
+            return "redirect:/settings#delete-h";
+        }
+
+        request.logout();
+        signOutEverywhere(email);
+        return "redirect:/login?deleted";
+    }
+
+    /** Runs an action that checks the password, under the same limits as logging in. Returns the problem, or null. */
+    private String confirmWithPassword(HttpServletRequest request, String email, BooleanSupplier action) {
+        String ip = ClientIp.of(request);
+        if (!accountThrottle.allowLogin(ip, email)) {
+            return "Too many attempts. Wait 15 minutes and try again.";
+        }
+        if (!action.getAsBoolean()) {
+            return "That isn't your current password.";
+        }
+        accountThrottle.loginSucceeded(ip, email);
+        return null;
     }
 
     @GetMapping("/account/scans")
@@ -127,15 +186,17 @@ public class AccountController {
     }
 
     @PostMapping("/forgot-password")
-    public String forgotPassword(@RequestParam String email, RedirectAttributes redirectAttributes) {
-        String normalizedEmail = email == null ? "" : email.strip().toLowerCase();
+    public String forgotPassword(@RequestParam String email, HttpServletRequest request,
+                                 RedirectAttributes redirectAttributes, Model model) {
+        if (!accountThrottle.allowResetRequest(ClientIp.of(request))) {
+            model.addAttribute("error", "Too many reset requests from your network. Try again in an hour.");
+            return "forgot-password";
+        }
+        String normalizedEmail = User.normalizeEmail(email);
 
-        userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
-            String code = generateCode();
-            passwordResetCodeRepository.save(new PasswordResetCode(
-                    user, code, OffsetDateTime.now().plusMinutes(RESET_CODE_VALID_MINUTES)));
-            emailService.sendPasswordResetCode(user.getEmail(), code);
-        });
+        // Sent here, after the service's transaction, so a slow mail server doesn't hold a database connection.
+        passwordResetService.issueCode(normalizedEmail)
+                .ifPresent(code -> emailService.sendPasswordResetCode(normalizedEmail, code));
 
         // Same message regardless of whether the account exists, so this can't be used to enumerate accounts.
         redirectAttributes.addFlashAttribute("codeSent", true);
@@ -154,43 +215,50 @@ public class AccountController {
                                 @RequestParam String code,
                                 @RequestParam String password,
                                 @RequestParam("confirm-password") String confirmPassword,
+                                HttpServletRequest request,
                                 RedirectAttributes redirectAttributes,
                                 Model model) {
-        String normalizedEmail = email == null ? "" : email.strip().toLowerCase();
+        String normalizedEmail = User.normalizeEmail(email);
 
-        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
-            model.addAttribute("error", "Password must be at least " + MIN_PASSWORD_LENGTH + " characters.");
-            model.addAttribute("email", email);
-            return "reset-password";
-        }
-        if (!password.equals(confirmPassword)) {
-            model.addAttribute("error", "Passwords do not match.");
+        String passwordProblem = passwordProblem(password, confirmPassword);
+        if (passwordProblem != null) {
+            model.addAttribute("error", passwordProblem);
             model.addAttribute("email", email);
             return "reset-password";
         }
 
-        User user = userRepository.findByEmail(normalizedEmail).orElse(null);
-        PasswordResetCode validCode = user == null ? null : passwordResetCodeRepository
-                .findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
-                .filter(c -> c.isValid(code))
-                .findFirst()
-                .orElse(null);
-
-        if (validCode == null) {
-            model.addAttribute("error", "That code is invalid or has expired. Request a new one below.");
+        if (!passwordResetService.resetPassword(normalizedEmail, code, password)) {
+            // One message for wrong, expired, used up and no such account, so it reveals none of them.
+            model.addAttribute("error", "That code is wrong, expired or has been tried too many times. Request a new one below.");
             model.addAttribute("email", email);
             return "reset-password";
         }
 
-        user.setPasswordHash(passwordEncoder.encode(password));
-        userRepository.save(user);
-        validCode.markUsed();
-        passwordResetCodeRepository.save(validCode);
+        signOutEverywhere(normalizedEmail);
+        accountThrottle.forgetFailures(ClientIp.of(request), normalizedEmail);
         redirectAttributes.addFlashAttribute("passwordReset", true);
         return "redirect:/login";
     }
 
-    private static String generateCode() {
-        return String.format("%06d", RANDOM.nextInt(1_000_000));
+    /** Ends every open session of the account: whoever knew the old password shouldn't stay signed in. */
+    private void signOutEverywhere(String email) {
+        signOutEverywhereExcept(null, email);
+    }
+
+    private void signOutEverywhereExcept(String sessionId, String email) {
+        sessionRegistry.getAllSessions(email, false).stream()
+                .filter(session -> !session.getSessionId().equals(sessionId))
+                .forEach(SessionInformation::expireNow);
+    }
+
+    /** What's wrong with a new password, or null if it's fine. */
+    private static String passwordProblem(String password, String confirmPassword) {
+        if (password.length() < MIN_PASSWORD_LENGTH) {
+            return "Password must be at least " + MIN_PASSWORD_LENGTH + " characters.";
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            return "Password must be at most " + MAX_PASSWORD_BYTES + " characters.";
+        }
+        return password.equals(confirmPassword) ? null : "Passwords do not match.";
     }
 }

@@ -2,9 +2,11 @@ package ca.allyscan.audit;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
-import java.util.List;
+import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface PasswordResetCodeRepository extends JpaRepository<PasswordResetCode, UUID> {
-    List<PasswordResetCode> findByUserIdOrderByCreatedAtDesc(UUID userId);
+    Optional<PasswordResetCode> findFirstByUserIdOrderByCreatedAtDesc(UUID userId);
+    long countByUserIdAndCreatedAtAfter(UUID userId, OffsetDateTime cutoff);
 }

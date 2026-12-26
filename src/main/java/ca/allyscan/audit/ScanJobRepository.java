@@ -32,6 +32,14 @@ public interface ScanJobRepository extends JpaRepository<ScanJob, UUID> {
               AND (j.viewedAt IS NOT NULL OR j.createdAt < :cutoff)
             """)
     int deleteExpiredAnonymous(@Param("cutoff") OffsetDateTime cutoff);
+
+    @Modifying
+    @Query("DELETE FROM ScanJob j WHERE j.owner.id = :ownerId")
+    void deleteByOwnerId(@Param("ownerId") UUID ownerId);
+
+    @Modifying
+    @Query("UPDATE ScanJob j SET j.owner = NULL WHERE j.owner.id = :ownerId AND j.isExample = true")
+    void disownExamples(@Param("ownerId") UUID ownerId);
 }
 
 interface PageRepository extends JpaRepository<Page, UUID> {

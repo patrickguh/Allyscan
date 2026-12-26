@@ -34,14 +34,52 @@
             <p class="mono" th:text="${userEmail}">you@example.com</p>
             <div class="row-actions">
               <a class="btn btn--secondary" href="/account/scans">View scan history</a>
-              <a class="link" href="/forgot-password">Reset password</a>
             </div>
+          </section>
+
+          <section class="box stack" aria-labelledby="password-h" sec:authorize="isAuthenticated()">
+            <h2 id="password-h" class="box__h">Change password</h2>
+            <p class="empty">This signs you out on your other devices.</p>
+            <div class="notice" role="status" th:if="${passwordChanged}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><p>Password changed. Your other devices are signed out.</p></div>
+            <div class="notice notice--error" role="alert" th:if="${passwordError}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><p th:text="${passwordError}">Something went wrong.</p></div>
+            <form method="post" th:action="@{/account/password}" class="form form--1" aria-label="Change your password">
+              <div class="field field--full">
+                <label for="current-password">Current password</label>
+                <input type="password" id="current-password" name="current-password" required autocomplete="current-password" data-error="Write your current password">
+              </div>
+              <div class="field field--full">
+                <label for="password">New password, 8 characters or more</label>
+                <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password" data-error="Use at least 8 characters">
+              </div>
+              <div class="field field--full">
+                <label for="confirm-password">Confirm new password</label>
+                <input type="password" id="confirm-password" name="confirm-password" required minlength="8" autocomplete="new-password" data-error="Type the same password again">
+              </div>
+              <div class="btn-row"><button class="btn btn--primary" type="submit">Change password</button></div>
+              <p class="form__status" data-form-status></p>
+            </form>
+            <p class="empty">Don't remember it? <a href="/forgot-password">Reset it by email</a></p>
           </section>
 
           <section class="box stack" aria-labelledby="logout-h" sec:authorize="isAuthenticated()">
             <h2 id="logout-h" class="box__h">Log out</h2>
             <p class="empty">Sign out of Allyscan on this device.</p>
             <form method="post" th:action="@{/logout}"><button class="btn btn--secondary" type="submit">Log out</button></form>
+          </section>
+
+          <section class="box stack" aria-labelledby="delete-h" sec:authorize="isAuthenticated()">
+            <h2 id="delete-h" class="box__h">Delete account</h2>
+            <p class="empty">Deletes your account, scans and reports right away. This can't be undone.</p>
+            <div class="notice notice--error" role="alert" th:if="${deleteError}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><p th:text="${deleteError}">Something went wrong.</p></div>
+            <form method="post" th:action="@{/account/delete}" class="form form--1" aria-label="Delete your account"
+                  onsubmit="return !this.checkValidity() || confirm('Delete your account and every scan in it? This cannot be undone.');">
+              <div class="field field--full">
+                <label for="delete-password">Your password</label>
+                <input type="password" id="delete-password" name="password" required autocomplete="current-password" data-error="Write your password to confirm">
+              </div>
+              <div class="btn-row"><button class="btn btn--secondary" type="submit">Delete account</button></div>
+              <p class="form__status" data-form-status></p>
+            </form>
           </section>
 
           <section class="box stack" aria-labelledby="guest-h" sec:authorize="isAnonymous()">

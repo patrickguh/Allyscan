@@ -203,7 +203,7 @@ html[data-theme="light"] {
 .site-foot a { color: var(--ink); }
 .mono-url { font: 400 clamp(17px, 1.2vw + 8px, 24px)/1.35 var(--font-mono); letter-spacing: 0; display: block; margin-top: .5em; color: var(--muted); overflow-wrap: anywhere; }
 .form.form--1 { grid-template-columns: minmax(0, 1fr); }
-.box__h { margin: 0; font: 500 22px/1.25 var(--font-text); letter-spacing: -0.01em; }
+.box__h { scroll-margin-top: 120px; margin: 0; font: 500 22px/1.25 var(--font-text); letter-spacing: -0.01em; }
 .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .box > .empty, .box > p { margin: 0; }
 .hiw-diagram { position: relative; height: 340px; padding: 0; overflow: hidden; margin-top: var(--s-5); background: var(--ground-bg, var(--surface)); }

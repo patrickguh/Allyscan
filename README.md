@@ -91,6 +91,20 @@ Key decisions and why:
   without an account is a one-time view — `AnonymousScanCleanup` purges
   anonymous jobs (cascading to their pages/violations) after 1 hour. It's not
   meant to be a permanent record of a site you didn't ask to keep.
+- **Guessing a password or a reset code runs out of tries.** A 6-digit code has
+  only a million possibilities, so its safety is in the limits: only the newest
+  code works, for 15 minutes and 5 wrong tries, and an account gets 3 an hour.
+  Those counts are in Postgres behind a row lock (`SELECT ... FOR UPDATE`), so
+  parallel guesses take turns and a restart can't refill them. Logins are limited
+  in memory (`AccountThrottle`): 10 tries per account from one network, 50 across
+  all accounts, every 15 minutes. There's no limit by email alone, because then
+  anyone could lock a stranger out of their account.
+- **Sessions live in Postgres (Spring Session), not in memory.** Fly stops the
+  machine when nobody is using it, and in-memory sessions would log everyone out
+  each time. They end after 30 minutes without a request.
+- **A new password signs out every other device.** It ends the account's open sessions
+  and deletes its "Keep me signed in" tokens, so whoever had the old password
+  doesn't stay in.
 - **"Keep me signed in" uses persistent remember-me tokens, not a longer
   session cookie.** Backed by Spring Security's `PersistentTokenRepository`
   (`JdbcTokenRepositoryImpl`), so staying signed in survives a browser
@@ -112,6 +126,10 @@ Then open http://localhost:8080/ — submit a URL, watch it move from
 violation breakdown. Sign up for a free account to keep a private scan
 history; scanning without one is a one-time anonymous view.
 
+Password reset codes are emailed (`spring.mail.*`). Without a mail server, run
+with `ALLYSCAN_LOG_RESET_CODES=true` to see the code in the log. Local only:
+anyone who can read the log could then take over an account.
+
 ## Pages
 
 | Path                | Description                                          |
@@ -121,7 +139,7 @@ history; scanning without one is a one-time anonymous view.
 | `/how-it-works`      | Plain-language explanation of the scanning pipeline   |
 | `/login`, `/register` | Auth forms                                           |
 | `/forgot-password`, `/reset-password` | Emailed reset-code flow             |
-| `/settings`          | Appearance (theme), account, log out                  |
+| `/settings`          | Theme, change password, log out, delete account       |
 | `/account/scans`     | Full scan history for a signed-in user                |
 
 ## API
