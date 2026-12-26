@@ -126,8 +126,9 @@ Then open http://localhost:8080/ — submit a URL, watch it move from
 violation breakdown. Sign up for a free account to keep a private scan
 history; scanning without one is a one-time anonymous view.
 
-Password reset codes are emailed (`spring.mail.*`). Without a mail server, run
-with `ALLYSCAN_LOG_RESET_CODES=true` to see the code in the log. Local only:
+Password reset codes are emailed. On Fly that goes through Gmail (`fly.toml`), with
+the account in the secrets `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD`. Locally
+there's no mail server, so run with `ALLYSCAN_LOG_RESET_CODES=true` to see the code in the log. Local only:
 anyone who can read the log could then take over an account.
 
 ## Pages

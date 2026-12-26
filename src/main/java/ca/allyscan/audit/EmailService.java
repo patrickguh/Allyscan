@@ -15,11 +15,14 @@ public class EmailService {
     private static final Logger log = LoggerFactory.getLogger(EmailService.class);
 
     private final JavaMailSender mailSender;
+    private final String from;
     private final boolean logResetCodes;
 
     public EmailService(ObjectProvider<JavaMailSender> mailSenderProvider,
+                        @Value("${spring.mail.username:}") String from,
                         @Value("${allyscan.log-reset-codes:false}") boolean logResetCodes) {
         this.mailSender = mailSenderProvider.getIfAvailable();
+        this.from = from;
         this.logResetCodes = logResetCodes;
     }
 
@@ -35,6 +38,7 @@ public class EmailService {
         }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(from);
             message.setTo(toEmail);
             message.setSubject("Your Allyscan password reset code");
             message.setText("Your password reset code is: " + code
