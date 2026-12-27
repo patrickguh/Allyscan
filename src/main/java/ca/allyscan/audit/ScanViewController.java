@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -8,11 +9,16 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 
-import java.net.URI;
-import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -23,20 +29,17 @@ public class ScanViewController {
 
     private final ScanService scanService;
     private final ScanJobRepository scanJobRepository;
-    private final PageRepository pageRepository;
-    private final ViolationRepository violationRepository;
     private final UserRepository userRepository;
+    private final ScanRateLimiter scanRateLimiter;
 
     public ScanViewController(ScanService scanService,
                               ScanJobRepository scanJobRepository,
-                              PageRepository pageRepository,
-                              ViolationRepository violationRepository,
-                              UserRepository userRepository) {
+                              UserRepository userRepository,
+                              ScanRateLimiter scanRateLimiter) {
         this.scanService = scanService;
         this.scanJobRepository = scanJobRepository;
-        this.pageRepository = pageRepository;
-        this.violationRepository = violationRepository;
         this.userRepository = userRepository;
+        this.scanRateLimiter = scanRateLimiter;
     }
 
     private User currentUser(Authentication authentication) {
@@ -45,49 +48,6 @@ public class ScanViewController {
             return null;
         }
         return userRepository.findByEmail(authentication.getName()).orElse(null);
-    }
-
-    /** One scanned page and its violations, with the small derived values the report window shows. */
-    public record PageReport(Page page, List<Violation> violations) {
-
-        private static final List<String> IMPACTS = List.of("critical", "serious", "moderate", "minor");
-
-        /** The page's path ("/book"), shorter than the full URL for the page list. */
-        public String path() {
-            try {
-                URI uri = new URI(page.getUrl());
-                String path = uri.getRawPath();
-                if (path == null || path.isEmpty()) path = "/";
-                return uri.getRawQuery() == null ? path : path + "?" + uri.getRawQuery();
-            } catch (URISyntaxException e) {
-                return page.getUrl();
-            }
-        }
-
-        /** The page title when the page has one, else its path. */
-        public String label() {
-            String title = page.getTitle();
-            return title == null || title.isBlank() ? path() : title;
-        }
-
-        public long count(String impact) {
-            return violations.stream().filter(v -> impact.equalsIgnoreCase(v.getImpact())).count();
-        }
-
-        /** The most serious impact on the page ("critical" first), or null when it has none. */
-        public String worstImpact() {
-            return IMPACTS.stream().filter(i -> count(i) > 0).findFirst().orElse(null);
-        }
-
-        /** Violations ordered most serious first, so the top of each page's list is what to fix first. */
-        public List<Violation> sortedViolations() {
-            return violations.stream()
-                    .sorted(Comparator.comparingInt(v -> {
-                        int i = IMPACTS.indexOf(v.getImpact() == null ? "" : v.getImpact().toLowerCase());
-                        return i < 0 ? IMPACTS.size() : i;
-                    }))
-                    .toList();
-        }
     }
 
     public record CategorySummary(String slug, String label, long count) { }
@@ -117,8 +77,8 @@ public class ScanViewController {
     }
 
     private Report buildReport(UUID jobId) {
-        List<PageReport> pages = pageRepository.findByScanJobId(jobId).stream()
-                .map(page -> new PageReport(page, violationRepository.findByPageId(page.getId())))
+        // Two queries for the whole job (ScanService.pageReports), not one per page.
+        List<PageReport> pages = scanService.pageReports(jobId).stream()
                 .sorted(Comparator.comparingInt((PageReport pr) -> pr.violations().size()).reversed())
                 .toList();
 
@@ -160,9 +120,7 @@ public class ScanViewController {
 
         User user = currentUser(authentication);
         if (user != null) {
-            List<ScanJob> jobs = scanJobRepository.findByOwnerId(user.getId());
-            jobs.sort(Comparator.comparing(ScanJob::getCreatedAt).reversed());
-            model.addAttribute("jobs", jobs);
+            model.addAttribute("jobs", scanJobRepository.findByOwnerIdOrderByCreatedAtDesc(user.getId()));
         }
         return "scans";
     }
@@ -174,9 +132,97 @@ public class ScanViewController {
     }
 
     @PostMapping("/guest-scan")
-    public String guestScan(@RequestParam String url) {
-        ScanJob job = scanService.enqueue(url);
-        return "redirect:/scans/" + job.getId() + "/report";
+    public String guestScan(@RequestParam String url, HttpServletRequest request,
+                            RedirectAttributes redirectAttributes) {
+        try {
+            scanRateLimiter.checkAndRecord(null, request);
+            ScanJob job = scanService.enqueue(url);
+            return "redirect:/scans/" + job.getId() + "/report";
+        } catch (UrlGuard.BlockedUrlException | ScanRateLimiter.RateLimitedException e) {
+            redirectAttributes.addFlashAttribute("scanError", e.getMessage());
+            return "redirect:/#scan";
+        }
+    }
+
+    /** Re-runs the same URL as a brand new job. Someone else's saved scan is off
+     *  limits, but re-queueing a URL you can already read is no different from
+     *  typing it into the form yourself. */
+    @PostMapping("/scans/{id}/rescan")
+    public String rescan(@PathVariable UUID id, Authentication authentication,
+                         HttpServletRequest request, RedirectAttributes redirectAttributes) {
+        ScanJob job = scanJobRepository.findById(id).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        User viewer = currentUser(authentication);
+
+        if (job.getOwner() != null
+                && (viewer == null || !job.getOwner().getId().equals(viewer.getId()))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+
+        try {
+            scanRateLimiter.checkAndRecord(viewer, request);
+            ScanJob fresh = viewer != null
+                    ? scanService.enqueue(job.getRootUrl(), viewer)
+                    : scanService.enqueue(job.getRootUrl());
+            return "redirect:/scans/" + fresh.getId() + "/report";
+        } catch (UrlGuard.BlockedUrlException | ScanRateLimiter.RateLimitedException e) {
+            // Blocked: e.g. a scan from before the SSRF check existed, or its DNS has since changed.
+            redirectAttributes.addFlashAttribute("scanError", e.getMessage());
+            return "redirect:/#scan";
+        }
+    }
+
+    @GetMapping(value = "/scans/{id}/report.csv", produces = "text/csv")
+    @ResponseBody
+    public ResponseEntity<String> reportCsv(@PathVariable UUID id, Authentication authentication) {
+        ScanJob job = scanJobRepository.findById(id).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        // Anonymous reports are deliberately one-view-only, so they get no durable download link.
+        if (job.isAnonymous() || !job.isViewableBy(currentUser(authentication))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+
+        StringBuilder csv = new StringBuilder("Page URL,Page title,Impact,Category,Rule,Description,Element\n");
+        for (PageReport pr : scanService.pageReports(id)) {
+            for (Violation v : pr.violations()) {
+                csv.append(csvRow(pr.page().getUrl(), pr.page().getTitle(), v.getImpact(),
+                        v.getCategory().getLabel(), v.getRuleId(), v.getHelpText(), v.getTarget()));
+            }
+        }
+
+        String filename = "allyscan-" + id + ".csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv.toString());
+    }
+
+    private static String csvRow(String... cells) {
+        return Arrays.stream(cells).map(ScanViewController::csvCell).collect(Collectors.joining(",")) + "\n";
+    }
+
+    private static String csvCell(String value) {
+        String safe = value == null ? "" : value;
+        // A leading =, +, - or @ makes spreadsheet apps treat the cell as a formula.
+        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) {
+            safe = "'" + safe;
+        }
+        return '"' + safe.replace("\"", "\"\"") + '"';
+    }
+
+    @PostMapping("/scans/{id}/delete")
+    public String delete(@PathVariable UUID id, Authentication authentication) {
+        User viewer = currentUser(authentication);
+        ScanJob job = scanJobRepository.findById(id).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+
+        if (viewer == null || job.getOwner() == null
+                || !job.getOwner().getId().equals(viewer.getId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+
+        scanJobRepository.delete(job);
+        return "redirect:/account/scans";
     }
 
     @GetMapping("/scans/{id}/report")

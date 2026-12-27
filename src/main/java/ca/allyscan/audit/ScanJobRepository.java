@@ -1,7 +1,9 @@
 package ca.allyscan.audit;
 
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.repository.query.Param;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -18,17 +20,40 @@ public interface ScanJobRepository extends JpaRepository<ScanJob, UUID> {
             FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
     Optional<ScanJob> claimNextQueued();
-    Optional<ScanJob> findFirstByStatusOrderByCreatedAtAsc(ScanStatus status);
     List<ScanJob> findByStatusAndStartedAtBefore(ScanStatus status, OffsetDateTime cutoff);
-    List<ScanJob> findByOwnerId(UUID ownerId);
+    List<ScanJob> findByOwnerIdOrderByCreatedAtDesc(UUID ownerId);
     Optional<ScanJob> findFirstByIsExampleTrue();
-    List<ScanJob> findByOwnerIsNullAndIsExampleFalse();
+
+    /** One DELETE statement; the database's ON DELETE CASCADE removes pages and violations. */
+    @Modifying
+    @Query("""
+            DELETE FROM ScanJob j
+            WHERE j.owner IS NULL AND j.isExample = false
+              AND (j.viewedAt IS NOT NULL OR j.createdAt < :cutoff)
+            """)
+    int deleteExpiredAnonymous(@Param("cutoff") OffsetDateTime cutoff);
+
+    @Modifying
+    @Query("DELETE FROM ScanJob j WHERE j.owner.id = :ownerId")
+    void deleteByOwnerId(@Param("ownerId") UUID ownerId);
+
+    @Modifying
+    @Query("UPDATE ScanJob j SET j.owner = NULL WHERE j.owner.id = :ownerId AND j.isExample = true")
+    void disownExamples(@Param("ownerId") UUID ownerId);
 }
 
 interface PageRepository extends JpaRepository<Page, UUID> {
-    List<Page> findByScanJobId(UUID scanJobId);
+    List<Page> findByScanJobIdOrderByScannedAtAsc(UUID scanJobId);
+    long countByScanJobId(UUID scanJobId);
+
+    // A derived deleteBy... loads every page and deletes them one at a time.
+    @Modifying
+    @Query("DELETE FROM Page p WHERE p.scanJob.id = :scanJobId")
+    void deleteByScanJobId(@Param("scanJobId") UUID scanJobId);
 }
 
 interface ViolationRepository extends JpaRepository<Violation, UUID> {
-    List<Violation> findByPageId(UUID pageId);
+    /** Every violation in a job in one query, instead of one query per page. */
+    @Query("SELECT v FROM Violation v JOIN FETCH v.page p WHERE p.scanJob.id = :scanJobId")
+    List<Violation> findByScanJobId(@Param("scanJobId") UUID scanJobId);
 }

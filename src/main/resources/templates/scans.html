@@ -164,6 +164,10 @@
       </div>
 
       <div class="span-3 start-10 hero__cta">
+        <div class="notice notice--error scan-error" role="alert" th:if="${scanError}">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>
+          <p th:text="${scanError}">That address can't be scanned.</p>
+        </div>
         <form id="scan" class="form scan-form" method="post" th:action="@{/guest-scan}" sec:authorize="isAnonymous()" aria-label="Scan a website">
           <div class="field field--full">
             <label for="scan-url">Website address</label>

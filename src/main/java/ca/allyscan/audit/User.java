@@ -1,7 +1,9 @@
 package ca.allyscan.audit;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -29,8 +31,15 @@ public class User {
         this.createdAt = OffsetDateTime.now();
     }
 
+    /** The form emails are stored in, so "Pat@Example.com" and "pat@example.com" are one account. */
+    static String normalizeEmail(String email) {
+        return email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
+    }
+
     public UUID getId() { return id; }
     public String getEmail() { return email; }
+    // Never serialized, even if a User ends up in a JSON response some other way.
+    @JsonIgnore
     public String getPasswordHash() { return passwordHash; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
 

@@ -14,6 +14,7 @@
             <th scope="col">Status</th>
             <th scope="col">Submitted</th>
             <th scope="col">Report</th>
+            <th scope="col">Actions</th>
         </tr>
         </thead>
         <tbody aria-live="polite">
@@ -25,6 +26,17 @@
                 <a th:if="${job.status.name() == 'DONE' or job.status.name() == 'FAILED'}"
                    th:href="@{'/scans/' + ${job.id} + '/report'}">View report</a>
                 <span th:unless="${job.status.name() == 'DONE' or job.status.name() == 'FAILED'}" class="empty">Pending</span>
+            </td>
+            <td class="row-actions">
+                <form method="post" th:action="@{'/scans/' + ${job.id} + '/rescan'}">
+                    <button type="submit" class="link-button"
+                            th:attr="aria-label='Scan ' + ${job.rootUrl} + ' again'">Rescan</button>
+                </form>
+                <form method="post" th:action="@{'/scans/' + ${job.id} + '/delete'}"
+                      onsubmit="return confirm('Delete this scan and its report? This cannot be undone.');">
+                    <button type="submit" class="link-button danger"
+                            th:attr="aria-label='Delete scan of ' + ${job.rootUrl}">Delete</button>
+                </form>
             </td>
         </tr>
         </tbody>

@@ -20,9 +20,17 @@
 
       <div class="notice" role="status" th:if="${job.status.name() == 'QUEUED' or job.status.name() == 'RUNNING'}">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
+        <div class="notice__body">
         <p>Your scan is still <span th:text="${#strings.toLowerCase(job.status.name())}">running</span>.
-          <a th:href="@{'/scans/' + ${job.id} + '/report'}">Refresh to check again</a>.
+          This page reloads by itself when it finishes, or you can <a th:href="@{'/scans/' + ${job.id} + '/report'}">refresh to check again</a>.
           <span th:if="${job.anonymous}">This scan isn't tied to an account, so keep this link until it finishes. It can be viewed once.</span></p>
+        <div class="scan-progress" data-scan-progress th:attr="data-job-id=${job.id},data-status=${job.status}" hidden>
+          <div class="scan-progress__track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Pages scanned">
+            <div class="scan-progress__fill"></div>
+          </div>
+          <span class="scan-progress__label"></span>
+        </div>
+        </div>
       </div>
       <div class="notice" role="status" th:if="${job.anonymous and (job.status.name() == 'DONE' or job.status.name() == 'FAILED')}">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
@@ -82,5 +90,6 @@
 <footer th:replace="~{fragments/site :: foot}"></footer>
 <th:block th:replace="~{fragments/site :: scripts}"></th:block>
 <script defer src="/report-window.js"></script>
+<script defer src="/scan-progress.js"></script>
 </body>
 </html>

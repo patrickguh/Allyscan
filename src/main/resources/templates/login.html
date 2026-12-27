@@ -21,6 +21,9 @@
           <div class="notice" role="status" th:if="${registered}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><p>Account created. Log in below.</p></div>
           <div class="notice" role="status" th:if="${passwordReset}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><p>Password updated. Log in below.</p></div>
           <div class="notice notice--error" role="alert" th:if="${param.error}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><p>Incorrect email or password.</p></div>
+          <div class="notice notice--error" role="alert" th:if="${param.locked}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><p>Too many attempts. Wait 15 minutes, or <a href="/forgot-password">reset your password</a> to log in now.</p></div>
+          <div class="notice" role="status" th:if="${param.expired}"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg><p>You were signed out because this account's password was changed, or the account was deleted.</p></div>
+          <div class="notice" role="status" th:if="${param.deleted}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><p>Your account, scans and reports are deleted.</p></div>
           <form method="post" th:action="@{/login}" class="form form--1" aria-label="Log in">
             <div class="field field--full">
               <label for="email">Email</label>

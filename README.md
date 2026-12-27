@@ -64,15 +64,47 @@ Key decisions and why:
   that trap.
 - **Retry + reaper, not just try/once.** `attempts` tracks retries (max 3
   before `FAILED`); `reapStaleRunningJobs` recovers jobs stuck in `RUNNING`
-  for more than 5 minutes, which happens if a worker crashes mid-scan.
+  for more than 15 minutes, which happens if a worker crashes mid-scan.
 - **WCAG criteria come from axe-core's own tags.** axe tags each rule with
   compact criterion tags (`wcag143` → 1.4.3, `wcag1410` → 1.4.10);
   `WcagCriterion` parses them and sorts numerically, so the report's index
   uses the spec's own numbering instead of a hand-maintained rule map.
+- **The scanner refuses private and internal addresses (SSRF protection).**
+  Allyscan fetches URLs strangers type in, from inside its own network, so
+  `UrlGuard` resolves every host and rejects loopback, private, link-local
+  (cloud metadata) and unique-local (Fly's `fdaa::` network) addresses. It
+  checks at three points: on submit (a friendly error), again when the worker
+  starts (DNS may have changed), and on every request the browser makes —
+  scripts, images and WebSockets included. Redirects are followed one hop at a
+  time in jsoup and checked; in Chromium a redirect into a private address
+  discards that page's results, so nothing from it reaches the report.
+- **Scans are rate-limited per person, in memory.** Each scan holds the single
+  worker and a headless Chromium for a minute or two, so `ScanRateLimiter`
+  allows 5 scans an hour per visitor without an account (by IP) and 20 per
+  account, using a sliding window rather than a per-clock-hour counter. The
+  visitor's IP comes from Fly's `Fly-Client-IP` header, not the spoofable
+  `X-Forwarded-For`, and IPv6 addresses are grouped by /64 so one home network
+  can't rotate addresses. Counts live in memory because there's exactly one
+  machine; a restart just gives everyone a fresh hour. The API answers `429`
+  with `Retry-After`.
 - **Anonymous scans are actually deleted, not just hidden.** A scan run
   without an account is a one-time view — `AnonymousScanCleanup` purges
   anonymous jobs (cascading to their pages/violations) after 1 hour. It's not
   meant to be a permanent record of a site you didn't ask to keep.
+- **Guessing a password or a reset code runs out of tries.** A 6-digit code has
+  only a million possibilities, so its safety is in the limits: only the newest
+  code works, for 15 minutes and 5 wrong tries, and an account gets 3 an hour.
+  Those counts are in Postgres behind a row lock (`SELECT ... FOR UPDATE`), so
+  parallel guesses take turns and a restart can't refill them. Logins are limited
+  in memory (`AccountThrottle`): 10 tries per account from one network, 50 across
+  all accounts, every 15 minutes. There's no limit by email alone, because then
+  anyone could lock a stranger out of their account.
+- **Sessions live in Postgres (Spring Session), not in memory.** Fly stops the
+  machine when nobody is using it, and in-memory sessions would log everyone out
+  each time. They end after 30 minutes without a request.
+- **A new password signs out every other device.** It ends the account's open sessions
+  and deletes its "Keep me signed in" tokens, so whoever had the old password
+  doesn't stay in.
 - **"Keep me signed in" uses persistent remember-me tokens, not a longer
   session cookie.** Backed by Spring Security's `PersistentTokenRepository`
   (`JdbcTokenRepositoryImpl`), so staying signed in survives a browser
@@ -94,6 +126,11 @@ Then open http://localhost:8080/ — submit a URL, watch it move from
 violation breakdown. Sign up for a free account to keep a private scan
 history; scanning without one is a one-time anonymous view.
 
+Password reset codes are emailed. On Fly that goes through Gmail (`fly.toml`), with
+the account in the secrets `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD`. Locally
+there's no mail server, so run with `ALLYSCAN_LOG_RESET_CODES=true` to see the code in the log. Local only:
+anyone who can read the log could then take over an account.
+
 ## Pages
 
 | Path                | Description                                          |
@@ -103,7 +140,7 @@ history; scanning without one is a one-time anonymous view.
 | `/how-it-works`      | Plain-language explanation of the scanning pipeline   |
 | `/login`, `/register` | Auth forms                                           |
 | `/forgot-password`, `/reset-password` | Emailed reset-code flow             |
-| `/settings`          | Appearance (theme), account, log out                  |
+| `/settings`          | Theme, change password, log out, delete account       |
 | `/account/scans`     | Full scan history for a signed-in user                |
 
 ## API

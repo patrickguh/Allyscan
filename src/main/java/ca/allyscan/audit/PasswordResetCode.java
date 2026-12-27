@@ -8,6 +8,8 @@ import java.util.UUID;
 @Table(name = "password_reset_codes")
 public class PasswordResetCode {
 
+    static final int MAX_ATTEMPTS = 5;
+
     @Id
     @GeneratedValue
     private UUID id;
@@ -24,6 +26,9 @@ public class PasswordResetCode {
 
     @Column(nullable = false)
     private boolean used = false;
+
+    @Column(nullable = false)
+    private int attempts = 0;
 
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
@@ -43,11 +48,16 @@ public class PasswordResetCode {
     public OffsetDateTime getExpiresAt() { return expiresAt; }
     public boolean isUsed() { return used; }
 
-    public boolean isValid(String candidate) {
-        return !used && code.equals(candidate) && expiresAt.isAfter(OffsetDateTime.now());
-    }
-
-    public void markUsed() {
-        this.used = true;
+    /** Uses the code up if the candidate matches. A wrong one counts against it, and after a few it stops working. */
+    public boolean redeem(String candidate) {
+        if (used || attempts >= MAX_ATTEMPTS || !expiresAt.isAfter(OffsetDateTime.now())) {
+            return false;
+        }
+        if (!code.equals(candidate)) {
+            attempts++;
+            return false;
+        }
+        used = true;
+        return true;
     }
 }

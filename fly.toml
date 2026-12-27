@@ -7,6 +7,19 @@ app = 'allyscan'
 primary_region = 'sjc'
 
 [build]
+
+# Password reset emails go out through Gmail. The account and its app password are
+# Fly secrets: SPRING_MAIL_USERNAME and SPRING_MAIL_PASSWORD.
+[env]
+  SPRING_MAIL_HOST = 'smtp.gmail.com'
+  SPRING_MAIL_PORT = '587'
+  SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH = 'true'
+  SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED = 'true'
+  # Milliseconds. Without these, an unreachable mail server would hang the page forever.
+  SPRING_MAIL_PROPERTIES_MAIL_SMTP_CONNECTIONTIMEOUT = '10000'
+  SPRING_MAIL_PROPERTIES_MAIL_SMTP_TIMEOUT = '10000'
+  SPRING_MAIL_PROPERTIES_MAIL_SMTP_WRITETIMEOUT = '10000'
+
 [http_service]
   internal_port = 8080
   force_https = true
