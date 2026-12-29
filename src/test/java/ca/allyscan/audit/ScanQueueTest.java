@@ -10,7 +10,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -23,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /** The job queue against a real Postgres, with a stand-in for the browser. */
 @SpringBootTest
@@ -33,6 +36,7 @@ class ScanQueueTest {
     @Autowired ViolationRepository violations;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate transaction;
+    @Autowired WebApplicationContext web;
     @MockitoSpyBean ScanService service;
 
     private final PageScanner scanner = mock(PageScanner.class);
@@ -94,7 +98,7 @@ class ScanQueueTest {
     }
 
     @Test
-    void aBrokenPageDoesNotLoseTheRest() {
+    void aBrokenPageDoesNotLoseTheRestAndTheReportSaysItIsMissing() throws Exception {
         UUID id = queueJob();
         PageScanResult good = resultWithOneIssue();
         doReturn(List.of("https://shop.test/", "https://shop.test/broken")).when(service).discoverPages(any(), any());
@@ -107,6 +111,31 @@ class ScanQueueTest {
         assertEquals(1, pages.countByScanJobId(id));
         assertEquals(List.of("image-alt"), violations.findByScanJobId(id).stream().map(Violation::getRuleId).toList());
         verify(scanner).close();
+
+        String report = openReport(id);
+        assertTrue(report.contains("This report is incomplete"));
+        assertTrue(report.contains("1 of 2"));
+    }
+
+    @Test
+    void aCompleteReportDoesNotMentionMissingPages() throws Exception {
+        UUID id = queueJob();
+        PageScanResult good = resultWithOneIssue();
+        doReturn(List.of("https://shop.test/")).when(service).discoverPages(any(), any());
+        when(scanner.scan("https://shop.test/")).thenReturn(good);
+
+        worker.pollOnce();
+
+        String report = openReport(id);
+        assertTrue(report.contains("image-alt"));
+        assertFalse(report.contains("This report is incomplete"));
+    }
+
+    /** queueJob() dates jobs long ago, and a guest report is only shown for an hour. */
+    private String openReport(UUID id) throws Exception {
+        jdbc.update("UPDATE scan_jobs SET created_at = now() WHERE id = ?", id);
+        return MockMvcBuilders.webAppContextSetup(web).build().perform(get("/scans/{id}/report", id))
+                .andReturn().getResponse().getContentAsString();
     }
 
     @Test

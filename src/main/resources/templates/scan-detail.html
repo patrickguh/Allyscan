@@ -11,7 +11,7 @@
 
 <main id="top">
   <div class="page">
-    <div class="wrap">
+    <div class="wrap" th:with="missing=${job.pagesMissing(#lists.size(report.pages))}">
 
       <div class="page-head">
         <h1>Report for <span class="mono-url" th:text="${job.rootUrl}">https://example.com</span></h1>
@@ -43,9 +43,16 @@
         <p>The scan failed: <span th:text="${job.errorMessage}">error</span></p>
       </div>
 
+      <div class="notice" role="status" th:if="${missing > 0}">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>
+        <p>This report is incomplete: only <span th:text="|${#lists.size(report.pages)} of ${job.pagesTotal}|">5 of 20</span> pages could be scanned.
+          The <span th:text="${missing == 1 ? 'other one' : 'other ' + missing}">other 15</span> couldn't be opened or took too long to load, so any issues there aren't listed.</p>
+      </div>
+
       <ul class="meta-row">
         <li><b><span class="st" th:classappend="'st--' + ${job.status}" th:text="${job.status}">DONE</span></b>status</li>
-        <li><b th:text="${#lists.size(report.pages)}">0</b><th:block th:text="${#lists.size(report.pages) == 1 ? 'page' : 'pages'}">pages</th:block> scanned</li>
+        <li th:if="${missing == 0}"><b th:text="${#lists.size(report.pages)}">0</b><th:block th:text="${#lists.size(report.pages) == 1 ? 'page' : 'pages'}">pages</th:block> scanned</li>
+        <li th:if="${missing > 0}"><b th:text="|${#lists.size(report.pages)} of ${job.pagesTotal}|">5 of 20</b>pages scanned</li>
         <li><b th:text="${report.wcagCount()}">0</b><th:block th:text="${report.wcagCount() == 1 ? 'WCAG violation' : 'WCAG violations'}">WCAG violations</th:block></li>
         <li th:if="${report.bestPracticeCount > 0}"><b th:text="${report.bestPracticeCount}">0</b><th:block th:text="${report.bestPracticeCount == 1 ? 'best-practice tip' : 'best-practice tips'}">best-practice tips</th:block></li>
         <li><b th:text="${#lists.size(report.criteria)}">0</b>WCAG criteria failed</li>
