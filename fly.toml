@@ -23,7 +23,9 @@ primary_region = 'sjc'
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  # Suspend keeps the running app in a snapshot, so the next visitor waits for that to load
+  # instead of a full Java start (about 30 seconds). Fly allows it up to 2 GB of memory.
+  auto_stop_machines = "suspend"
   auto_start_machines = true
   min_machines_running = 0
 
