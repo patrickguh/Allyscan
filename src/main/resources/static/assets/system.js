@@ -548,6 +548,9 @@ function pictures() {
    system.css) and <html data-placeholders="n">; <html data-fx-repeat="id ...">. */
 const PLACEHOLDER = /\[[^\]\n]{1,60}\]|\((?:sample|placeholder|example)[^)]{0,30}\)|\bsample (?:figure|price|name|quote|number|photo|page)s?\b|\bplaceholder\b|\bnames and figures\b|\b(?:are|is) (?:examples?|illustrative|invented)\b|\bfor illustration\b|\b(?:made|drawn|rendered) in code\b|\bphotographs? (?:follow|to follow|coming)\b|\bto be replaced\b|[\w.+-]+@[\w-]+\.example\b|\bwww\.[\w-]+\.example\b/i;
 function guards() {
+  // Allyscan: a design-time check that outlines [bracketed] text in red. Reports are full of real
+  // selectors and page titles in brackets, so it only runs when asked for, with ?design-check.
+  if (!new URLSearchParams(location.search).has('design-check')) return;
   const html = document.documentElement;
   let n = 0;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {

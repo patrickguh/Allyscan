@@ -57,9 +57,9 @@ public class PageScanner implements AutoCloseable {
         }
     }
 
-    /** Absolute hrefs on the page, as a real browser sees them once scripts have run. */
+    /** Where the browser ended up, and the absolute hrefs there once scripts have run. */
     @SuppressWarnings("unchecked")
-    public List<String> linksOn(String url) {
+    public SiteCrawler.LinkPage linksOn(String url) {
         // Only the DOM matters for finding links, so don't wait on heavy assets.
         GuardedPage guarded = openGuardedPage(true);
         Page page = guarded.page();
@@ -69,7 +69,8 @@ public class PageScanner implements AutoCloseable {
             if (response != null && !response.ok()) {
                 throw new HttpStatusFailure(response.status());
             }
-            return (List<String>) page.locator("a[href]").evaluateAll("els => els.map(e => e.href)");
+            return new SiteCrawler.LinkPage(page.url(),
+                    (List<String>) page.locator("a[href]").evaluateAll("els => els.map(e => e.href)"));
         } finally {
             page.close();
         }

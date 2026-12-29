@@ -5,7 +5,9 @@ site, runs an [axe-core](https://github.com/dequelabs/axe-core) accessibility
 scan (WCAG/AODA rules) against every page it finds, and produces a report
 indexed by the WCAG success criteria that failed.
 
-**Live:** https://allyscan.fly.dev/
+**Live:** https://allyscan.fly.dev/ · [Example report](https://allyscan.fly.dev/scans/5d0c1b6e-7a51-4c0e-9f43-3b1f2a8e6c10/report)
+
+Built with Java 17, Spring Boot 4, Postgres, Playwright and Thymeleaf.
 
 ## Features
 
@@ -62,6 +64,11 @@ Key decisions and why:
   method from *within the same class* bypasses the proxy and the transaction
   never starts. Keeping the worker's orchestration outside the service avoids
   that trap.
+- **The crawler scans the site it lands on, not the address typed.** `python.org`
+  forwards to `www.python.org`, whose links all say `www`, so comparing them with the
+  typed host threw every one away and the report had a single page. `SiteCrawler` now
+  takes its host (and robots.txt) from where the first request ends up, treats `www.`
+  as the same site, and writes each address one way so no page is scanned twice.
 - **Retry + reaper, not just try/once.** `attempts` tracks retries (max 3
   before `FAILED`); `reapStaleRunningJobs` recovers jobs stuck in `RUNNING`
   for more than 15 minutes, which happens if a worker crashes mid-scan.
@@ -131,11 +138,21 @@ the account in the secrets `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD`. Lo
 there's no mail server, so run with `ALLYSCAN_LOG_RESET_CODES=true` to see the code in the log. Local only:
 anyone who can read the log could then take over an account.
 
+## Tests
+
+```bash
+./mvnw test
+```
+
+They need the Postgres above. `SiteCrawlerTest` crawls made-up sites with no network;
+`ScanQueueTest` checks the queue on a real Postgres: two workers never get the same job,
+a failing scan is tried three times, and a dead worker's job starts over cleanly.
+
 ## Pages
 
 | Path                | Description                                          |
 |----------------------|------------------------------------------------------|
-| `/`                  | Scan list + submit form (signed-in users see their own history) |
+| `/`                  | Scan form and the example report                     |
 | `/scans/{id}/report` | Failed WCAG criteria, plus violations by page         |
 | `/how-it-works`      | Plain-language explanation of the scanning pipeline   |
 | `/login`, `/register` | Auth forms                                           |
@@ -165,4 +182,8 @@ machine deliberately: two machines both trying to run Flyway migrations
 against a brand-new database on first boot is a real race, not a theoretical
 one.
 
-`main` pushes trigger `.github/workflows/fly-deploy.yml` via `FLY_API_TOKEN`.
+When nobody is visiting, Fly suspends the machine instead of stopping it, so the next
+visitor waits for a memory snapshot to load rather than for Java to start.
+
+`.github/workflows/fly-deploy.yml` runs every test on each pull request and each push to
+`main`. A push to `main` then deploys, but only if the tests pass.

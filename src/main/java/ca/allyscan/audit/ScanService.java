@@ -34,16 +34,24 @@ public class ScanService {
 
     /** @throws UrlGuard.BlockedUrlException if the URL isn't a public http(s) site. */
     @Transactional
-    public ScanJob enqueue(String url) {
+    public ScanJob enqueue(String typed) {
+        String url = withScheme(typed);
         UrlGuard.requirePublicHttpUrl(url);
-        return scanJobRepository.save(new ScanJob(url.strip()));
+        return scanJobRepository.save(new ScanJob(url));
     }
 
     /** @throws UrlGuard.BlockedUrlException if the URL isn't a public http(s) site. */
     @Transactional
-    public ScanJob enqueue(String url, User owner) {
+    public ScanJob enqueue(String typed, User owner) {
+        String url = withScheme(typed);
         UrlGuard.requirePublicHttpUrl(url);
-        return scanJobRepository.save(new ScanJob(url.strip(), owner));
+        return scanJobRepository.save(new ScanJob(url, owner));
+    }
+
+    /** People type "example.com"; a browser's address bar accepts that, so the scan box does too. */
+    static String withScheme(String typed) {
+        String url = typed == null ? "" : typed.strip();
+        return url.isEmpty() || url.matches("(?i)[a-z][a-z0-9+.-]*://.*") ? url : "https://" + url;
     }
 
     @Transactional

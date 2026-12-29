@@ -15,8 +15,10 @@ import java.net.UnknownHostException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 @Component
@@ -29,63 +31,105 @@ public class SiteCrawler {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/120.0.0.0 Safari/537.36";
 
-    public List<String> discover(PageScanner scanner, String rootUrl) {
-        String root = stripFragment(rootUrl);
+    /** A page the crawler read: the address it ended up at after redirects, and the links on it. */
+    record LinkPage(String url, List<String> links) { }
 
-        URI rootUri;
+    /** Where pages come from: the live web, or a made-up site in tests. */
+    interface SiteReader {
+        RobotsRules robots(URI site);
+
+        LinkPage read(String url) throws Exception;
+    }
+
+    public List<String> discover(PageScanner scanner, String rootUrl) {
         try {
-            rootUri = URI.create(root);
-            if (rootUri.getHost() == null) {
-                throw new IllegalArgumentException("no host in " + root);
-            }
             // Checked again here, not just at enqueue: a domain's DNS can be
             // changed to a private address in the minutes the job sat in the queue.
-            UrlGuard.requirePublicHttpUrl(root);
+            UrlGuard.requirePublicHttpUrl(rootUrl);
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException(describeFetchFailure(root, e), e);
+            throw new IllegalStateException(describeFetchFailure(rootUrl, e), e);
+        }
+        return discover(new SiteReader() {
+            @Override
+            public RobotsRules robots(URI site) {
+                return robotsFor(site);
+            }
+
+            @Override
+            public LinkPage read(String url) throws Exception {
+                return linksOn(scanner, url);
+            }
+        }, rootUrl);
+    }
+
+    static List<String> discover(SiteReader site, String rootUrl) {
+        URI typed;
+        try {
+            typed = URI.create(normalize(rootUrl));
+            if (typed.getHost() == null) {
+                throw new IllegalArgumentException("no host in " + rootUrl);
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(describeFetchFailure(rootUrl, e), e);
         }
 
         // Asked before the first request, which is the whole point of robots.txt.
-        RobotsRules robots = robotsFor(rootUri);
-        if (!robots.allows(pathAndQuery(rootUri))) {
-            throw new IllegalStateException("Couldn't scan " + root
-                    + " — this site's robots.txt asks automated tools not to visit that page."
-                    + " If you own the site, allow it there and run the scan again.");
-        }
+        RobotsRules robots = site.robots(typed);
+        requireAllowed(robots, typed);
 
         // A link that 404s mid-crawl is skipped, but if the root itself can't be
         // read there is nothing to scan - surface it instead of returning an
         // empty list, which the worker would otherwise record as a clean success.
-        List<String> rootLinks;
+        LinkPage first;
+        URI root;
         try {
-            rootLinks = linksOn(scanner, root);
+            first = site.read(typed.toString());
+            root = URI.create(normalize(first.url()));
         } catch (Exception e) {
-            throw new IllegalStateException(describeFetchFailure(root, e), e);
+            throw new IllegalStateException(describeFetchFailure(typed.toString(), e), e);
         }
 
-        String host = rootUri.getHost();
-        Set<String> visited = new LinkedHashSet<>();
+        // "example.com" often forwards to "www.example.com". The site being scanned is the
+        // one we landed on: its links carry its own host, and its own robots.txt applies.
+        if (!root.getRawAuthority().equals(typed.getRawAuthority())) {
+            robots = site.robots(root);
+            requireAllowed(robots, root);
+        }
+
+        Set<String> pages = new LinkedHashSet<>();
+        Set<String> seen = new HashSet<>(List.of(typed.toString(), root.toString()));
         Deque<String> queue = new ArrayDeque<>();
-        visited.add(root);
-        enqueueCrawlableLinks(rootLinks, host, robots, visited, queue);
+        pages.add(root.toString());
+        enqueueCrawlableLinks(first.links(), root, robots, seen, queue);
 
-        while (!queue.isEmpty() && visited.size() < MAX_PAGES) {
-            String url = queue.poll();
-            if (visited.contains(url)) {
-                continue;
-            }
-
-            List<String> links;
+        while (!queue.isEmpty() && pages.size() < MAX_PAGES) {
+            LinkPage page;
+            String landed;
             try {
-                links = linksOn(scanner, url);
+                page = site.read(queue.poll());
+                landed = normalize(page.url());
+                // A link can forward off the site, or somewhere robots.txt rules out.
+                if (!isCrawlable(URI.create(landed), root, robots)) {
+                    continue;
+                }
             } catch (Exception e) {
                 continue;
             }
-            visited.add(url);
-            enqueueCrawlableLinks(links, host, robots, visited, queue);
+            seen.add(landed);
+            if (pages.add(landed)) {
+                enqueueCrawlableLinks(page.links(), root, robots, seen, queue);
+            }
         }
 
-        return new ArrayList<>(visited);
+        return new ArrayList<>(pages);
+    }
+
+    private static void requireAllowed(RobotsRules robots, URI page) {
+        if (!robots.allows(pathAndQuery(page))) {
+            throw new IllegalStateException("Couldn't scan " + page
+                    + " — this site's robots.txt asks automated tools not to visit that page."
+                    + " If you own the site, allow it there and run the scan again.");
+        }
     }
 
     private static RobotsRules robotsFor(URI rootUri) {
@@ -111,7 +155,7 @@ public class SiteCrawler {
      * many sites that refuse anything that doesn't look like one. The browser's
      * verdict is the one worth reporting, so its failure is what propagates.
      */
-    private static List<String> linksOn(PageScanner scanner, String url) {
+    private static LinkPage linksOn(PageScanner scanner, String url) {
         try {
             return jsoupLinks(url);
         } catch (UrlGuard.BlockedUrlException blocked) {
@@ -121,7 +165,7 @@ public class SiteCrawler {
         }
     }
 
-    private static List<String> jsoupLinks(String url) throws IOException {
+    private static LinkPage jsoupLinks(String url) throws IOException {
         Connection.Response response = fetchGuarded(url);
         if (response.statusCode() >= 400) {
             throw new HttpStatusException("HTTP error fetching URL", response.statusCode(), url);
@@ -131,7 +175,8 @@ public class SiteCrawler {
             throw new UnsupportedMimeTypeException("Not an HTML page", contentType, url);
         }
         Document doc = response.parse();
-        return doc.select("a[href]").stream().map(link -> link.absUrl("href")).toList();
+        return new LinkPage(response.url().toString(),
+                doc.select("a[href]").stream().map(link -> link.absUrl("href")).toList());
     }
 
     /**
@@ -164,23 +209,31 @@ public class SiteCrawler {
         throw new IOException("Too many redirects starting from " + url);
     }
 
-    private static void enqueueCrawlableLinks(List<String> links, String host, RobotsRules robots,
-                                              Set<String> visited, Deque<String> queue) {
+    private static void enqueueCrawlableLinks(List<String> links, URI root, RobotsRules robots,
+                                              Set<String> seen, Deque<String> queue) {
         for (String href : links) {
-            String absHref = stripFragment(href);
-            if (absHref.isBlank() || visited.contains(absHref)) {
-                continue;
-            }
-            URI linkUri;
             try {
-                linkUri = URI.create(absHref);
-            } catch (IllegalArgumentException e) {
-                continue;
-            }
-            if (host.equals(linkUri.getHost()) && robots.allows(pathAndQuery(linkUri))) {
-                queue.add(absHref);
+                String link = normalize(href);
+                if (isCrawlable(URI.create(link), root, robots) && seen.add(link)) {
+                    queue.add(link);
+                }
+            } catch (IllegalArgumentException unreadableLink) {
+                // e.g. a stray space in the address - skip it, like a browser that can't open it
             }
         }
+    }
+
+    private static boolean isCrawlable(URI link, URI root, RobotsRules robots) {
+        String scheme = link.getScheme();
+        return ("http".equals(scheme) || "https".equals(scheme))
+                && link.getHost() != null
+                && withoutWww(link.getHost()).equals(withoutWww(root.getHost()))
+                && robots.allows(pathAndQuery(link));
+    }
+
+    /** "www.example.com" and "example.com" are one site to the person who asked for the scan. */
+    private static String withoutWww(String host) {
+        return host.startsWith("www.") ? host.substring(4) : host;
     }
 
     private static String describeFetchFailure(String url, Exception cause) {
@@ -231,8 +284,21 @@ public class SiteCrawler {
         return 0;
     }
 
-    private static String stripFragment(String url) {
-        int hashIndex = url.indexOf('#');
-        return hashIndex < 0 ? url : url.substring(0, hashIndex);
+    /**
+     * One spelling per page, so "https://Example.com", "https://example.com/" and
+     * "https://example.com/#team" aren't scanned three times.
+     *
+     * @throws IllegalArgumentException if it can't be read as an address
+     */
+    static String normalize(String url) {
+        String text = url.strip();
+        int hash = text.indexOf('#');
+        URI uri = URI.create(hash < 0 ? text : text.substring(0, hash));
+        if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+            return uri.toString(); // mailto:, tel: and the like; never crawled
+        }
+        String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+        return uri.getScheme().toLowerCase(Locale.ROOT) + "://" + uri.getRawAuthority().toLowerCase(Locale.ROOT)
+                + path + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
     }
 }

@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# The design kit's files, not written for this project: leave them out of GitHub's language bar.
+src/main/resources/static/assets/** linguist-vendored

@@ -15,7 +15,8 @@
 
       <div class="page-head">
         <h1>Report for <span class="mono-url" th:text="${job.rootUrl}">https://example.com</span></h1>
-        <p th:if="${job.example}"><span class="st st--DONE">Example</span> A public demo scan anyone can view, kept here to show how Allyscan works.</p>
+        <p th:if="${job.example}"><span class="st st--DONE">Example</span> A public report anyone can view.
+          <th:block th:if="${#strings.contains(job.rootUrl, 'w3.org/WAI/demos/bad')}">It's a real scan of the W3C's demo site, which has accessibility mistakes on purpose. Pages outside the demo are left out.</th:block></p>
       </div>
 
       <div class="notice" role="status" th:if="${job.status.name() == 'QUEUED' or job.status.name() == 'RUNNING'}">
@@ -44,8 +45,9 @@
 
       <ul class="meta-row">
         <li><b><span class="st" th:classappend="'st--' + ${job.status}" th:text="${job.status}">DONE</span></b>status</li>
-        <li><b th:text="${#lists.size(report.pages)}">0</b>pages scanned</li>
-        <li><b th:text="${report.totalViolations}">0</b>violations</li>
+        <li><b th:text="${#lists.size(report.pages)}">0</b><th:block th:text="${#lists.size(report.pages) == 1 ? 'page' : 'pages'}">pages</th:block> scanned</li>
+        <li><b th:text="${report.wcagCount()}">0</b><th:block th:text="${report.wcagCount() == 1 ? 'WCAG violation' : 'WCAG violations'}">WCAG violations</th:block></li>
+        <li th:if="${report.bestPracticeCount > 0}"><b th:text="${report.bestPracticeCount}">0</b><th:block th:text="${report.bestPracticeCount == 1 ? 'best-practice tip' : 'best-practice tips'}">best-practice tips</th:block></li>
         <li><b th:text="${#lists.size(report.criteria)}">0</b>WCAG criteria failed</li>
       </ul>
 

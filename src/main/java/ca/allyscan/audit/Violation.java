@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.util.List;
 import java.util.UUID;
@@ -60,6 +61,12 @@ public class Violation {
     public String getHelpText() { return helpText; }
     public String getHelpUrl() { return helpUrl; }
     public String getTarget() { return target; }
+    /** The CSS selector on its own; axe hands over a list, stored as "[#menu > a]". */
+    @JsonIgnore
+    public String getSelector() {
+        return target != null && target.startsWith("[") && target.endsWith("]")
+                ? target.substring(1, target.length() - 1) : target;
+    }
     public String getHtmlSnippet() { return htmlSnippet; }
     public String getTags() { return tags; }
 

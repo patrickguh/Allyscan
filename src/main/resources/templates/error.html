@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-ground="sky" data-buttons="tonal" data-motion
+      xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<head>
+<th:block th:replace="~{fragments/site :: assets}"></th:block>
+<title th:text="${status == 404 or status == 400} ? 'Allyscan: page not found' : 'Allyscan: something went wrong'">Allyscan: something went wrong</title>
+<meta name="robots" content="noindex">
+</head>
+<body>
+<!-- Spring Boot shows this for any error a page doesn't handle itself (scripts still get JSON). -->
+<header th:replace="~{fragments/site :: nav(current='error')}"></header>
+
+<main id="top">
+  <div class="page">
+    <div class="wrap">
+      <div class="page-head" th:switch="${status}">
+        <th:block th:case="404"><h1>Page not found</h1><p>Nothing lives at this address. If it was a report, it may have been deleted, or it belongs to another account.</p></th:block>
+        <th:block th:case="400"><h1>Page not found</h1><p>That address isn't complete. Check the link and try again.</p></th:block>
+        <th:block th:case="403"><h1>That didn't go through</h1><p>The page was open for too long. Go back, refresh it and try again.</p></th:block>
+        <th:block th:case="*"><h1>Something went wrong</h1><p>The problem is on our side, not yours. Try again in a minute.</p></th:block>
+      </div>
+      <div class="row-actions">
+        <a class="btn btn--primary" href="/#scan">Scan a website</a>
+        <a class="link" href="/">Back to the home page</a>
+      </div>
+    </div>
+  </div>
+</main>
+<footer th:replace="~{fragments/site :: foot}"></footer>
+<th:block th:replace="~{fragments/site :: scripts}"></th:block>
+</body>
+</html>

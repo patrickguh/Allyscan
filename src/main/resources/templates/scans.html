@@ -96,7 +96,7 @@
         <div class="ly-collage__set is-on">
           <div class="ui ui-pc ly-piece pc-pages" style="left: 4%; top: 4%; width: 50%; height: 54%">
             <p class="pc-k">Pages found <span th:text="${#lists.size(exampleReport.pages) + ' of 20'}">8 of 20</span></p>
-            <div class="pc-row" th:each="pr, st : ${exampleReport.pages}" th:if="${st.index < 7}"><code th:text="${pr.path()}">/</code><span class="pc-n" th:classappend="${st.first} ? 'is-hot' : ''" th:text="${#lists.size(pr.violations)}">4</span></div>
+            <div class="pc-row" th:each="pr, st : ${exampleReport.pages}" th:if="${st.index < 7}"><code th:text="${pr.shortPath()}">/</code><span class="pc-n" th:classappend="${st.first} ? 'is-hot' : ''" th:text="${#lists.size(pr.violations)}">4</span></div>
           </div>
           <div class="ui ui-pc ly-piece pc-lvl" style="left: 58%; top: 4%; width: 38%; height: 54%">
             <p class="pc-k">Checked against</p>
@@ -106,13 +106,13 @@
           <div class="ui ui-pc ly-piece pc-sum" style="left: 4%; top: 62%; width: 32%; height: 34%">
             <p class="pc-k">This scan</p>
             <p class="pc-big" th:text="${exampleReport.totalViolations}">30</p>
-            <p class="pc-m" th:text="${'issues on ' + #lists.size(exampleReport.pages) + ' pages'}">issues on 8 pages</p>
+            <p class="pc-m" th:text="${(exampleReport.totalViolations == 1 ? 'issue on ' : 'issues on ') + #lists.size(exampleReport.pages) + (#lists.size(exampleReport.pages) == 1 ? ' page' : ' pages')}">issues on 8 pages</p>
           </div>
           <div class="ui ui-pc ly-piece pc-issue" style="left: 40%; top: 62%; width: 56%; height: 34%" th:with="w=${exampleReport.worst()}">
             <th:block th:if="${w != null}">
               <p class="pc-k"><span class="imp" th:classappend="${w.impact != null} ? 'imp--' + ${#strings.toLowerCase(w.impact)} : ''" th:text="${w.impact}">critical</span><span class="pc-sc" th:text="${#lists.isEmpty(w.successCriteria)} ? 'Best practice' : ${w.successCriteria[0].number}">1.1.1</span></p>
               <p class="pc-t" th:text="${w.helpText}">Images must have alternative text</p>
-              <code class="pc-code" th:text="${w.target}">img</code>
+              <code class="pc-code" th:text="${w.selector}">img</code>
               <p class="pc-m" th:text="${w.ruleId}">image-alt</p>
             </th:block>
             <th:block th:if="${w == null}"><p class="pc-k">Most serious</p><p class="pc-t">No violations found</p></th:block>
@@ -171,7 +171,7 @@
         <form id="scan" class="form scan-form" method="post" th:action="@{/guest-scan}" sec:authorize="isAnonymous()" aria-label="Scan a website">
           <div class="field field--full">
             <label for="scan-url">Website address</label>
-            <input id="scan-url" type="url" name="url" placeholder="https://" required autocomplete="url" data-error="Write the full address, starting with https://">
+            <input id="scan-url" type="text" inputmode="url" autocapitalize="none" spellcheck="false" name="url" placeholder="example.com" required autocomplete="url" data-error="Enter a website address, like example.com">
           </div>
           <div class="btn-row"><button class="btn btn--primary" type="submit">Scan a website</button></div>
           <p class="form__status" data-form-status></p>
@@ -179,7 +179,7 @@
         <form id="scan" class="form scan-form" method="post" th:action="@{/account/scans}" sec:authorize="isAuthenticated()" aria-label="Scan a website">
           <div class="field field--full">
             <label for="scan-url-a">Website address</label>
-            <input id="scan-url-a" type="url" name="url" placeholder="https://" required autocomplete="url" data-error="Write the full address, starting with https://">
+            <input id="scan-url-a" type="text" inputmode="url" autocapitalize="none" spellcheck="false" name="url" placeholder="example.com" required autocomplete="url" data-error="Enter a website address, like example.com">
           </div>
           <div class="btn-row"><button class="btn btn--primary" type="submit">Scan a website</button></div>
           <p class="form__status" data-form-status></p>
@@ -349,7 +349,7 @@
           <p class="footer__lede">An accessibility scanner for websites, built with Spring Boot.</p>
         </div>
         <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="#report">Report</a></li><li><a href="#crawl">Crawl</a></li><li><a href="#criteria">Criteria</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Learn</h3><ul><li><a href="/how-it-works">How it works</a></li><li><a href="#aoda">AODA</a></li><li><a href="#questions">Questions</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Learn</h3><ul><li><a href="/how-it-works">How it works</a></li><li><a href="#aoda">AODA</a></li><li><a href="#questions">Questions</a></li><li><a href="https://github.com/patrickguh/Allyscan" target="_blank" rel="noopener noreferrer">Source on GitHub</a></li></ul></div>
         <div class="span-2 footer__col" sec:authorize="isAnonymous()"><h3>Account</h3><ul><li><a href="/login">Log in</a></li><li><a href="/register">Sign up</a></li><li><a href="/settings">Settings</a></li></ul></div>
         <div class="span-2 footer__col" sec:authorize="isAuthenticated()"><h3>Account</h3><ul><li><a href="/account/scans">My scans</a></li><li><a href="/settings">Settings</a></li></ul></div>
       </div>

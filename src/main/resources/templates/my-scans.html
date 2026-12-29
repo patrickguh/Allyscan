@@ -23,7 +23,7 @@
           <form class="form form--1" method="post" th:action="@{/account/scans}" aria-label="Start a new scan">
             <div class="field field--full">
               <label for="url">Website address</label>
-              <input type="url" id="url" name="url" placeholder="https://" required autocomplete="url" data-error="Write the full address, starting with https://">
+              <input type="text" inputmode="url" autocapitalize="none" spellcheck="false" id="url" name="url" placeholder="example.com" required autocomplete="url" data-error="Enter a website address, like example.com">
             </div>
             <div class="btn-row"><button class="btn btn--primary" type="submit">Scan a website</button></div>
             <p class="form__status" data-form-status></p>
