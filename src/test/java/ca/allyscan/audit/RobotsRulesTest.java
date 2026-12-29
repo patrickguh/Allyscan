@@ -105,4 +105,38 @@ class RobotsRulesTest {
     void treatsBlockPageHtmlAsNoRules() {
         assertTrue(RobotsRules.parse("<html><body>Just a moment...</body></html>").allows("/"));
     }
+
+    @Test
+    void aGroupThatNamesUsReplacesTheGeneralOne() {
+        RobotsRules rules = RobotsRules.parse("""
+                User-agent: *
+                Disallow: /private/
+
+                User-agent: allyscan
+                Disallow: /drafts/
+                """);
+        assertFalse(rules.allows("/drafts/a"));
+        assertTrue(rules.allows("/private/a"));
+    }
+
+    @Test
+    void aSiteCanAllowOnlyUs() {
+        RobotsRules rules = RobotsRules.parse("""
+                User-agent: Allyscan
+                Disallow:
+
+                User-agent: *
+                Disallow: /
+                """);
+        assertTrue(rules.allows("/anything"));
+    }
+
+    @Test
+    void groupsForOtherCrawlersAreIgnored() {
+        RobotsRules rules = RobotsRules.parse("""
+                User-agent: OtherBot
+                Disallow: /
+                """);
+        assertTrue(rules.allows("/anything"));
+    }
 }

@@ -5,10 +5,10 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * The parts of robots.txt that sites actually use: the rules in the "*" group,
- * with * wildcards, $ end anchors, and longest-match-wins between Allow and
- * Disallow. A file we can't read parses to no rules, which allows everything -
- * the same thing a missing robots.txt means.
+ * The parts of robots.txt that sites actually use: the group that names us (or the
+ * "*" group when none does), with * wildcards, $ end anchors, and longest-match-wins
+ * between Allow and Disallow. A file we can't read parses to no rules, which allows
+ * everything - the same thing a missing robots.txt means.
  */
 final class RobotsRules {
 
@@ -27,9 +27,12 @@ final class RobotsRules {
     }
 
     static RobotsRules parse(String body) {
-        List<Rule> rules = new ArrayList<>();
+        List<Rule> everyones = new ArrayList<>();
+        List<Rule> ours = new ArrayList<>();
         boolean readingAgents = false;
-        boolean appliesToUs = false;
+        boolean forEveryone = false;
+        boolean forUs = false;
+        boolean namesUs = false;
 
         for (String rawLine : body.split("\\R")) {
             String line = rawLine.split("#", 2)[0].trim();
@@ -43,19 +46,31 @@ final class RobotsRules {
             if (field.equals("user-agent")) {
                 if (!readingAgents) {
                     readingAgents = true;      // a directive ended the last group, so this starts a new one
-                    appliesToUs = false;
+                    forEveryone = false;
+                    forUs = false;
                 }
-                appliesToUs |= value.equals("*");
+                forEveryone |= value.equals("*");
+                forUs |= value.equalsIgnoreCase(CrawlerIdentity.NAME);
+                namesUs |= forUs;
             } else if (field.equals("allow") || field.equals("disallow")) {
                 readingAgents = false;
                 // "Disallow:" with no value is the explicit way to say "nothing is off limits".
-                if (appliesToUs && !value.isEmpty()) {
-                    rules.add(new Rule(value.length(), field.equals("allow"), compile(value)));
+                if (value.isEmpty() || !(forEveryone || forUs)) {
+                    continue;
+                }
+                Rule rule = new Rule(value.length(), field.equals("allow"), compile(value));
+                if (forEveryone) {
+                    everyones.add(rule);
+                }
+                if (forUs) {
+                    ours.add(rule);
                 }
             } else {
                 readingAgents = false;
             }
         }
+        // A group written for us replaces the general one, even when it has no rules.
+        List<Rule> rules = namesUs ? ours : everyones;
         return rules.isEmpty() ? ALLOW_ALL : new RobotsRules(rules);
     }
 

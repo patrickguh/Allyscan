@@ -27,9 +27,6 @@ public class SiteCrawler {
     private static final int MAX_PAGES = 20;
     private static final int TIMEOUT_MILLIS = 10_000;
     private static final int MAX_REDIRECTS = 10;
-    private static final String USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                    + "Chrome/120.0.0.0 Safari/537.36";
 
     /** A page the crawler read: the address it ended up at after redirects, and the links on it. */
     record LinkPage(String url, List<String> links) { }
@@ -189,7 +186,7 @@ public class SiteCrawler {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             UrlGuard.requirePublicHttpUrl(current);
             Connection.Response response = Jsoup.connect(current)
-                    .userAgent(USER_AGENT)
+                    .userAgent(CrawlerIdentity.USER_AGENT)
                     .timeout(TIMEOUT_MILLIS)
                     .followRedirects(false)
                     .ignoreHttpErrors(true)
