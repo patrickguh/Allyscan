@@ -85,6 +85,12 @@ Key decisions and why:
   scripts, images and WebSockets included. Redirects are followed one hop at a
   time in jsoup and checked; in Chromium a redirect into a private address
   discards that page's results, so nothing from it reaches the report.
+- **Images over 5 MB are skipped, all others load.** One 48 MB photo took the browser to
+  870 MB on a 1 GB server. Blocking every image would be simpler, but it hid real issues:
+  on one site, photo cards collapsed and four low-contrast date labels on them went
+  unreported. An image's size is only known once the server starts answering, so
+  `PageScanner` pauses image responses through Chromium's debugging protocol, reads
+  `Content-Length`, and cancels the oversized ones before they download.
 - **Scans are rate-limited per person, in memory.** Each scan holds the single
   worker and a headless Chromium for a minute or two, so `ScanRateLimiter`
   allows 5 scans an hour per visitor without an account (by IP) and 20 per

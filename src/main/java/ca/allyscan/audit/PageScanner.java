@@ -3,10 +3,15 @@ package ca.allyscan.audit;
 import com.deque.html.axecore.args.AxeRunOptions;
 import com.deque.html.axecore.playwright.AxeBuilder;
 import com.deque.html.axecore.results.AxeResults;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.CDPSession;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.ServiceWorkerPolicy;
 
@@ -32,6 +37,8 @@ public class PageScanner implements AutoCloseable {
     // The live server has 1 GB for everything. The full check of one 3,000-element page needed
     // more than that, and the whole site froze; pages this big always get the lighter check.
     private static final int LARGE_PAGE_ELEMENTS = 1_500;
+    // One 48 MB photo took the browser to 870 MB. Ordinary web images are far below this.
+    static final long MAX_IMAGE_BYTES = 5 * 1024 * 1024;
     private static final Set<String> HEAVY_ASSET_TYPES = Set.of("image", "media", "font");
 
     // scheme://[user@]host - Chromium hands us normalized URLs, so this is enough to find the host.
@@ -58,6 +65,7 @@ public class PageScanner implements AutoCloseable {
         GuardedPage guarded = openGuardedPage(false);
         Page page = guarded.page();
         try {
+            skipOversizedImages(page);
             page.navigate(url, new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MILLIS));
             guarded.throwIfRedirectBlocked();
             String title = page.title();
@@ -66,6 +74,61 @@ public class PageScanner implements AutoCloseable {
         } finally {
             page.close();
         }
+    }
+
+    /**
+     * Drops an image whose Content-Length is over the limit, before its data is downloaded.
+     * The rest still load: without them a page's layout can collapse and hide real issues,
+     * such as low-contrast text on top of a photo.
+     *
+     * page.route() acts before a request is sent, when the size isn't known yet, so this uses
+     * Chromium's own debugging protocol, which can also pause a request once the response headers
+     * are in. It only ever cancels requests that page.route() has already allowed.
+     * Not covered: images sent without a Content-Length, or inside frames from another site.
+     */
+    static void skipOversizedImages(Page page) {
+        CDPSession devTools = page.context().newCDPSession(page);
+        devTools.on("Fetch.requestPaused", event -> {
+            JsonObject decision = new JsonObject();
+            decision.add("requestId", event.get("requestId"));
+            boolean tooBig = contentLength(event) > MAX_IMAGE_BYTES;
+            if (tooBig) {
+                decision.addProperty("errorReason", "BlockedByClient");
+            }
+            try {
+                devTools.send(tooBig ? "Fetch.failRequest" : "Fetch.continueRequest", decision);
+            } catch (PlaywrightException e) {
+                // The page cancelled the request or closed in the meantime; nothing left to decide.
+            }
+        });
+
+        JsonObject imageResponses = new JsonObject();
+        imageResponses.addProperty("resourceType", "Image");
+        imageResponses.addProperty("requestStage", "Response");
+        JsonArray patterns = new JsonArray();
+        patterns.add(imageResponses);
+        JsonObject options = new JsonObject();
+        options.add("patterns", patterns);
+        devTools.send("Fetch.enable", options);
+    }
+
+    /** The size the server announced, or -1 when it didn't. */
+    private static long contentLength(JsonObject pausedResponse) {
+        JsonArray headers = pausedResponse.getAsJsonArray("responseHeaders");
+        if (headers == null) {
+            return -1;
+        }
+        for (JsonElement element : headers) {
+            JsonObject header = element.getAsJsonObject();
+            if ("content-length".equalsIgnoreCase(header.get("name").getAsString())) {
+                try {
+                    return Long.parseLong(header.get("value").getAsString().strip());
+                } catch (NumberFormatException e) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
     }
 
     /**
