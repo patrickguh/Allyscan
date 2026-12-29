@@ -1,7 +1,6 @@
 package ca.allyscan.audit;
 
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -29,25 +28,17 @@ public class ScanViewController {
 
     private final ScanService scanService;
     private final ScanJobRepository scanJobRepository;
-    private final UserRepository userRepository;
+    private final CurrentUser currentUser;
     private final ScanRateLimiter scanRateLimiter;
 
     public ScanViewController(ScanService scanService,
                               ScanJobRepository scanJobRepository,
-                              UserRepository userRepository,
+                              CurrentUser currentUser,
                               ScanRateLimiter scanRateLimiter) {
         this.scanService = scanService;
         this.scanJobRepository = scanJobRepository;
-        this.userRepository = userRepository;
+        this.currentUser = currentUser;
         this.scanRateLimiter = scanRateLimiter;
-    }
-
-    private User currentUser(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()
-                || authentication instanceof AnonymousAuthenticationToken) {
-            return null;
-        }
-        return userRepository.findByEmail(authentication.getName()).orElse(null);
     }
 
     public record CategorySummary(String slug, String label, long count) { }
@@ -119,7 +110,7 @@ public class ScanViewController {
             model.addAttribute("exampleReport", buildReport(job.getId()));
         });
 
-        User user = currentUser(authentication);
+        User user = currentUser.from(authentication);
         if (user != null) {
             model.addAttribute("jobs", scanJobRepository.findByOwnerIdOrderByCreatedAtDesc(user.getId()));
         }
@@ -153,7 +144,7 @@ public class ScanViewController {
                          HttpServletRequest request, RedirectAttributes redirectAttributes) {
         ScanJob job = scanJobRepository.findById(id).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        User viewer = currentUser(authentication);
+        User viewer = currentUser.from(authentication);
 
         if (job.getOwner() != null
                 && (viewer == null || !job.getOwner().getId().equals(viewer.getId()))) {
@@ -179,7 +170,7 @@ public class ScanViewController {
         ScanJob job = scanJobRepository.findById(id).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         // Anonymous reports are deliberately one-view-only, so they get no durable download link.
-        if (job.isAnonymous() || !job.isViewableBy(currentUser(authentication))) {
+        if (job.isAnonymous() || !job.isViewableBy(currentUser.from(authentication))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
 
@@ -213,7 +204,7 @@ public class ScanViewController {
 
     @PostMapping("/scans/{id}/delete")
     public String delete(@PathVariable UUID id, Authentication authentication) {
-        User viewer = currentUser(authentication);
+        User viewer = currentUser.from(authentication);
         ScanJob job = scanJobRepository.findById(id).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 
@@ -231,7 +222,7 @@ public class ScanViewController {
         ScanJob job = scanJobRepository.findById(id).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 
-        User viewer = currentUser(authentication);
+        User viewer = currentUser.from(authentication);
         if (!job.isViewableBy(viewer)) {
             if (job.isAnonymous()) {
                 // already shown once - that's expected, not an access violation

@@ -40,6 +40,7 @@ public class PageScanner implements AutoCloseable {
 
     private final Playwright playwright;
     private final Browser browser;
+    private final String userAgent;
     // A page pulls dozens of resources from the same few hosts; resolve each host once per scan.
     private final Map<String, Boolean> hostIsPublic = new ConcurrentHashMap<>();
 
@@ -50,6 +51,7 @@ public class PageScanner implements AutoCloseable {
                 .setEnv(Map.of("NODE_OPTIONS", "--max-old-space-size=192")));
         this.browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
                 .setArgs(List.of("--js-flags=--max-old-space-size=256")));
+        this.userAgent = CrawlerIdentity.browserUserAgent(browser.version());
     }
 
     public PageScanResult scan(String url) {
@@ -107,7 +109,9 @@ public class PageScanner implements AutoCloseable {
 
     private GuardedPage openGuardedPage(boolean skipHeavyAssets) {
         // Requests a service worker answers never reach page.route(), so turn them off.
-        Page page = browser.newPage(new Browser.NewPageOptions().setServiceWorkers(ServiceWorkerPolicy.BLOCK));
+        Page page = browser.newPage(new Browser.NewPageOptions()
+                .setUserAgent(userAgent)
+                .setServiceWorkers(ServiceWorkerPolicy.BLOCK));
         AtomicReference<String> blockedRedirect = new AtomicReference<>();
 
         page.route("**/*", route -> {

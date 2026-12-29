@@ -30,9 +30,10 @@ public interface ScanJobRepository extends JpaRepository<ScanJob, UUID> {
     @Query("""
             DELETE FROM ScanJob j
             WHERE j.owner IS NULL AND j.isExample = false
-              AND (j.viewedAt IS NOT NULL OR j.createdAt < :cutoff)
+              AND (j.viewedAt < :viewedBefore OR j.createdAt < :createdBefore)
             """)
-    int deleteExpiredAnonymous(@Param("cutoff") OffsetDateTime cutoff);
+    int deleteExpiredAnonymous(@Param("viewedBefore") OffsetDateTime viewedBefore,
+                               @Param("createdBefore") OffsetDateTime createdBefore);
 
     @Modifying
     @Query("DELETE FROM ScanJob j WHERE j.owner.id = :ownerId")

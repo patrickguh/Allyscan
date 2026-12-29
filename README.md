@@ -20,7 +20,7 @@ Built with Java 17, Spring Boot 4, Postgres, Playwright and Thymeleaf.
   category and links to Deque University's fix guidance for each rule.
 - **Accounts, or not.** Sign up for a free account to keep a private, permanent
   scan history, or scan without one — anonymous scans are a genuine one-time
-  view, purged from the database an hour later rather than kept indefinitely.
+  view, unavailable after an hour and then deleted rather than kept indefinitely.
 - **Password reset via email**, with time-limited one-time codes.
 - **Dark/light theming**, remembered per device.
 
@@ -95,9 +95,13 @@ Key decisions and why:
   machine; a restart just gives everyone a fresh hour. The API answers `429`
   with `Retry-After`.
 - **Anonymous scans are actually deleted, not just hidden.** A scan run
-  without an account is a one-time view — `AnonymousScanCleanup` purges
-  anonymous jobs (cascading to their pages/violations) after 1 hour. It's not
-  meant to be a permanent record of a site you didn't ask to keep.
+  without an account is a one-time view that expires after 1 hour, checked every
+  time it's opened. `AnonymousScanCleanup` deletes expired jobs (cascading to their
+  pages/violations) every minute. The timer sleeps along with the idle machine, so
+  a scan that expires meanwhile is deleted within about a minute of the next visit.
+- **The scanner says who it is.** Every request names Allyscan and links to a page
+  about it, and a site can address `Allyscan` by name in its robots.txt, which then
+  replaces the rules it gives everyone else.
 - **Guessing a password or a reset code runs out of tries.** A 6-digit code has
   only a million possibilities, so its safety is in the limits: only the newest
   code works, for 15 minutes and 5 wrong tries, and an account gets 3 an hour.
