@@ -1,8 +1,10 @@
 package ca.allyscan.audit;
 
+import com.deque.html.axecore.args.AxeRunOptions;
 import com.deque.html.axecore.playwright.AxeBuilder;
 import com.deque.html.axecore.results.AxeResults;
 import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
@@ -27,6 +29,9 @@ import java.util.regex.Pattern;
 public class PageScanner implements AutoCloseable {
 
     private static final double NAVIGATION_TIMEOUT_MILLIS = 30_000;
+    // The live server has 1 GB for everything. The full check of one 3,000-element page needed
+    // more than that, and the whole site froze; pages this big always get the lighter check.
+    private static final int LARGE_PAGE_ELEMENTS = 1_500;
     private static final Set<String> HEAVY_ASSET_TYPES = Set.of("image", "media", "font");
 
     // scheme://[user@]host - Chromium hands us normalized URLs, so this is enough to find the host.
@@ -39,8 +44,12 @@ public class PageScanner implements AutoCloseable {
     private final Map<String, Boolean> hostIsPublic = new ConcurrentHashMap<>();
 
     PageScanner() {
-        this.playwright = Playwright.create();
-        this.browser = playwright.chromium().launch();
+        // Capped so that a page too big for the server fails on its own and is skipped,
+        // instead of using up the memory the website itself runs in.
+        this.playwright = Playwright.create(new Playwright.CreateOptions()
+                .setEnv(Map.of("NODE_OPTIONS", "--max-old-space-size=192")));
+        this.browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                .setArgs(List.of("--js-flags=--max-old-space-size=256")));
     }
 
     public PageScanResult scan(String url) {
@@ -50,11 +59,31 @@ public class PageScanner implements AutoCloseable {
             page.navigate(url, new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MILLIS));
             guarded.throwIfRedirectBlocked();
             String title = page.title();
-            AxeResults results = new AxeBuilder(page).analyze();
+            AxeResults results = check(page);
             return new PageScanResult(title, results);
         } finally {
             page.close();
         }
+    }
+
+    /**
+     * The lighter check returns the details of violations only (all a report uses) and roughly
+     * halves the memory a big page needs, but it can't see inside embedded frames. So it runs where
+     * that costs nothing, on pages without frames, and on pages too large for the full check.
+     */
+    private static AxeResults check(Page page) {
+        AxeBuilder axe = new AxeBuilder(page);
+        boolean hasFrames = page.frames().size() > 1;
+        if (!hasFrames || elementCount(page) > LARGE_PAGE_ELEMENTS) {
+            AxeRunOptions violationsOnly = new AxeRunOptions();
+            violationsOnly.setResultTypes(List.of("violations"));
+            axe.options(violationsOnly).setLegacyMode(true);
+        }
+        return axe.analyze();
+    }
+
+    private static int elementCount(Page page) {
+        return ((Number) page.evaluate("document.getElementsByTagName('*').length")).intValue();
     }
 
     /** Where the browser ended up, and the absolute hrefs there once scripts have run. */
