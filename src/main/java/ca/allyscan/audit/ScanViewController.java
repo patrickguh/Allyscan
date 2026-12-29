@@ -63,15 +63,16 @@ public class ScanViewController {
             return pages.stream().mapToLong(pr -> pr.count(impact)).sum();
         }
 
+        /** Violations that fail a WCAG criterion; the rest are axe's best-practice tips. */
+        public long wcagCount() {
+            return totalViolations - bestPracticeCount;
+        }
+
         /** The most serious violation of the whole scan (the first page's first), or null when there is none. */
         public Violation worst() {
             return pages.stream()
                     .flatMap(pr -> pr.sortedViolations().stream().limit(1))
-                    .min(Comparator.comparingInt(v -> {
-                        int i = List.of("critical", "serious", "moderate", "minor")
-                                .indexOf(v.getImpact() == null ? "" : v.getImpact().toLowerCase());
-                        return i < 0 ? 4 : i;
-                    }))
+                    .min(PageReport.MOST_SERIOUS_FIRST)
                     .orElse(null);
         }
     }
@@ -111,7 +112,7 @@ public class ScanViewController {
 
     @GetMapping("/")
     public String home(Authentication authentication, Model model) {
-        scanJobRepository.findFirstByIsExampleTrue().ifPresent(job -> {
+        scanJobRepository.findFirstByIsExampleTrueOrderByCreatedAtDesc().ifPresent(job -> {
             model.addAttribute("exampleJob", job);
             // the home page shows the curated example scan in the real report window, so the
             // picture of the product is the product
@@ -127,7 +128,7 @@ public class ScanViewController {
 
     @GetMapping("/how-it-works")
     public String howItWorks(Model model) {
-        scanJobRepository.findFirstByIsExampleTrue().ifPresent(job -> model.addAttribute("exampleJob", job));
+        scanJobRepository.findFirstByIsExampleTrueOrderByCreatedAtDesc().ifPresent(job -> model.addAttribute("exampleJob", job));
         return "how-it-works";
     }
 
@@ -186,7 +187,7 @@ public class ScanViewController {
         for (PageReport pr : scanService.pageReports(id)) {
             for (Violation v : pr.violations()) {
                 csv.append(csvRow(pr.page().getUrl(), pr.page().getTitle(), v.getImpact(),
-                        v.getCategory().getLabel(), v.getRuleId(), v.getHelpText(), v.getTarget()));
+                        v.getCategory().getLabel(), v.getRuleId(), v.getHelpText(), v.getSelector()));
             }
         }
 

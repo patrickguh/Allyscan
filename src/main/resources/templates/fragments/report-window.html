@@ -12,8 +12,8 @@
     <span class="rw__dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="rw__crumb">Allyscan / <b>Report</b> <code th:text="${crumb}">https://example.com</code></span>
     <span class="rw__sum">
-      <span><b th:text="${#lists.size(report.pages)}">0</b>pages</span>
-      <span><b th:text="${report.totalViolations}">0</b>issues</span>
+      <span><b th:text="${#lists.size(report.pages)}">0</b><th:block th:text="${#lists.size(report.pages) == 1 ? 'page' : 'pages'}">pages</th:block></span>
+      <span><b th:text="${report.totalViolations}">0</b><th:block th:text="${report.totalViolations == 1 ? 'issue' : 'issues'}">issues</th:block></span>
       <span><b th:text="${#lists.size(report.criteria)}">0</b>WCAG criteria</span>
     </span>
   </div>
@@ -26,7 +26,7 @@
             <span class="rw__title" th:text="${pr.label()}">Home</span>
             <span class="rw__count imp" th:classappend="${pr.worstImpact() != null} ? ' imp--' + ${pr.worstImpact()} : ''"
                   th:text="${#lists.size(pr.violations)}"
-                  th:attr="aria-label=${#lists.size(pr.violations) + ' issues' + (pr.worstImpact() != null ? ', worst ' + pr.worstImpact() : '')}">0</span>
+                  th:attr="aria-label=${#lists.size(pr.violations) + (#lists.size(pr.violations) == 1 ? ' issue' : ' issues') + (pr.worstImpact() != null ? ', worst ' + pr.worstImpact() : '')}">0</span>
           </a>
         </li>
       </ul>
@@ -53,7 +53,7 @@
           <caption th:text="${'Violations on ' + pr.label()}">Violations</caption>
           <thead><tr><th scope="col">Impact</th><th scope="col">WCAG</th><th scope="col">Rule</th><th scope="col">Issue</th><th scope="col">Element</th></tr></thead>
           <tbody>
-            <tr th:each="v : ${pr.sortedViolations()}" th:attr="data-category=${v.category.slug}">
+            <tr th:each="v, vs : ${pr.sortedViolations()}" th:if="${!demo or vs.index < 10}" th:attr="data-category=${v.category.slug}">
               <td><span class="imp" th:classappend="${v.impact != null} ? 'imp--' + ${#strings.toLowerCase(v.impact)} : ''" th:text="${v.impact != null ? v.impact : 'unrated'}">critical</span></td>
               <td>
                 <span class="sc-list" th:unless="${#lists.isEmpty(v.successCriteria)}"><span class="sc" th:each="c : ${v.successCriteria}" th:text="${c.number}" th:title="${c.name}">1.1.1</span></span>
@@ -61,11 +61,12 @@
               </td>
               <td><a th:if="${v.helpUrl != null}" th:href="${v.helpUrl}" th:text="${v.ruleId}" target="_blank" rel="noopener noreferrer">image-alt</a><span th:unless="${v.helpUrl != null}" th:text="${v.ruleId}">image-alt</span></td>
               <td class="rw__desc" th:text="${v.helpText}">Images must have alternative text</td>
-              <td class="rw__el"><code th:text="${v.target}">img</code></td>
+              <td class="rw__el"><code th:text="${v.selector}">img</code></td>
             </tr>
           </tbody>
         </table>
         </div>
+        <p class="rw__empty" th:if="${demo and #lists.size(pr.violations) > 10}" th:text="${'The full report lists all ' + #lists.size(pr.violations) + ' issues on this page.'}">The full report lists all 74 issues on this page.</p>
       </section>
     </div>
   </div>

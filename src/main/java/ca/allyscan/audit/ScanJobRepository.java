@@ -22,7 +22,8 @@ public interface ScanJobRepository extends JpaRepository<ScanJob, UUID> {
     Optional<ScanJob> claimNextQueued();
     List<ScanJob> findByStatusAndStartedAtBefore(ScanStatus status, OffsetDateTime cutoff);
     List<ScanJob> findByOwnerIdOrderByCreatedAtDesc(UUID ownerId);
-    Optional<ScanJob> findFirstByIsExampleTrue();
+    /** The newest one, so a better example can replace an old one without breaking links to it. */
+    Optional<ScanJob> findFirstByIsExampleTrueOrderByCreatedAtDesc();
 
     /** One DELETE statement; the database's ON DELETE CASCADE removes pages and violations. */
     @Modifying
