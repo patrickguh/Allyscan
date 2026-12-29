@@ -4,7 +4,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -19,35 +18,27 @@ public class ScanController {
     private final ScanJobRepository scanJobRepository;
     private final PageRepository pageRepository;
     private final ViolationRepository violationRepository;
-    private final UserRepository userRepository;
+    private final CurrentUser currentUser;
     private final ScanRateLimiter scanRateLimiter;
 
     public ScanController(ScanService scanService,
                           ScanJobRepository scanJobRepository,
                           PageRepository pageRepository,
                           ViolationRepository violationRepository,
-                          UserRepository userRepository,
+                          CurrentUser currentUser,
                           ScanRateLimiter scanRateLimiter) {
         this.scanRateLimiter = scanRateLimiter;
         this.scanService = scanService;
         this.scanJobRepository = scanJobRepository;
         this.pageRepository = pageRepository;
         this.violationRepository = violationRepository;
-        this.userRepository = userRepository;
-    }
-
-    private User currentUser(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()
-                || authentication instanceof AnonymousAuthenticationToken) {
-            return null;
-        }
-        return userRepository.findByEmail(authentication.getName()).orElse(null);
+        this.currentUser = currentUser;
     }
 
     private ScanJob requireViewable(UUID id, Authentication authentication) {
         ScanJob job = scanJobRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        if (!job.isViewableBy(currentUser(authentication))) {
+        if (!job.isViewableBy(currentUser.from(authentication))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         return job;
@@ -55,7 +46,7 @@ public class ScanController {
 
     @PostMapping("/scans")
     public ScanJob create(@RequestParam String url, Authentication authentication, HttpServletRequest request) {
-        User owner = currentUser(authentication);
+        User owner = currentUser.from(authentication);
         if (owner == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
@@ -82,7 +73,7 @@ public class ScanController {
 
     @GetMapping("/scans")
     public List<ScanJob> listScans(Authentication authentication) {
-        User owner = currentUser(authentication);
+        User owner = currentUser.from(authentication);
         if (owner == null) {
             return List.of();
         }
