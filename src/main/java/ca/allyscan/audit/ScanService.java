@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 public class ScanService {
 
     private static final int MAX_ATTEMPTS = 3;
+    private static final Duration VIEWED_GRACE = Duration.ofMinutes(10);
 
     private final ScanJobRepository scanJobRepository;
     private final PageRepository pageRepository;
@@ -141,9 +142,10 @@ public class ScanService {
     }
 
     @Transactional
-    public void purgeAnonymousScans(Duration retention) {
-        // Already shown once, or abandoned before anyone looked.
-        scanJobRepository.deleteExpiredAnonymous(OffsetDateTime.now().minus(retention));
+    public void purgeAnonymousScans() {
+        // Shown a while ago (the report's "scan again" button needs the job), or never looked at.
+        OffsetDateTime now = OffsetDateTime.now();
+        scanJobRepository.deleteExpiredAnonymous(now.minus(VIEWED_GRACE), now.minus(ScanJob.GUEST_LIFETIME));
     }
 
     private void retryOrFail(ScanJob job, String message) {

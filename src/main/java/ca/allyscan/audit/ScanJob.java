@@ -2,12 +2,16 @@ package ca.allyscan.audit;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.time.Instant;
 @Entity
 @Table(name = "scan_jobs")
 public class ScanJob {
+
+    /** How long a scan run without an account exists. */
+    static final Duration GUEST_LIFETIME = Duration.ofHours(1);
 
     @Id
     @GeneratedValue
@@ -81,8 +85,9 @@ public class ScanJob {
     }
 
     /** Owner sees their own scans forever; anyone sees the curated example; an
-     *  anonymous scan is viewable exactly once, then it's gone - by design,
-     *  it was never saved to an account. */
+     *  anonymous scan is viewable exactly once and only for an hour, then it's gone -
+     *  by design, it was never saved to an account. The hour is checked here as well as
+     *  in the cleanup, which can't run while the server is asleep. */
     public boolean isViewableBy(User viewer) {
         if (isExample) {
             return true;
@@ -90,7 +95,7 @@ public class ScanJob {
         if (owner != null) {
             return viewer != null && owner.getId().equals(viewer.getId());
         }
-        return viewedAt == null;
+        return viewedAt == null && createdAt.isAfter(OffsetDateTime.now().minus(GUEST_LIFETIME));
     }
     public ScanStatus getStatus() { return status; }
     public OffsetDateTime getCreatedAt() { return createdAt; }

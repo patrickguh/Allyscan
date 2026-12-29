@@ -137,4 +137,37 @@ class ScanQueueTest {
         assertEquals(ScanStatus.QUEUED, job(id).getStatus());
         assertEquals(0, pages.countByScanJobId(id));
     }
+
+    @Test
+    void aGuestScanIsUnavailableAfterAnHourEvenBeforeTheCleanupRuns() {
+        UUID id = guestScan("59 minutes", null);
+        assertTrue(job(id).isViewableBy(null));
+
+        UUID old = guestScan("61 minutes", null);
+        assertFalse(job(old).isViewableBy(null));
+    }
+
+    @Test
+    void theCleanupDeletesExpiredGuestScansAndNothingElse() {
+        UUID fresh = guestScan("5 minutes", null);
+        UUID justViewed = guestScan("5 minutes", "1 minute");
+        UUID viewed = guestScan("30 minutes", "11 minutes");
+        UUID abandoned = guestScan("61 minutes", null);
+        UUID example = jobs.findFirstByIsExampleTrueOrderByCreatedAtDesc().orElseThrow().getId();
+
+        service.purgeAnonymousScans();
+
+        assertTrue(jobs.existsById(fresh));
+        assertTrue(jobs.existsById(justViewed), "its report is still open, with a button that needs it");
+        assertFalse(jobs.existsById(viewed));
+        assertFalse(jobs.existsById(abandoned));
+        assertTrue(jobs.existsById(example));
+    }
+
+    private UUID guestScan(String age, String viewedAgo) {
+        UUID id = queueJob();
+        jdbc.update("UPDATE scan_jobs SET status = 'DONE', created_at = now() - ?::interval,"
+                + " viewed_at = now() - ?::interval WHERE id = ?", age, viewedAgo, id);
+        return id;
+    }
 }
