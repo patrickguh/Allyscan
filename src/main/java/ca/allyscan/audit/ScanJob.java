@@ -76,6 +76,12 @@ public class ScanJob {
 
     public void setPagesTotal(Integer pagesTotal) { this.pagesTotal = pagesTotal; }
 
+    /** How many of the pages found aren't in a finished report, because they couldn't be opened or were too slow. */
+    public int pagesMissing(int pagesScanned) {
+        // Scans from before the total was recorded don't have one.
+        return status == ScanStatus.DONE && pagesTotal != null ? Math.max(0, pagesTotal - pagesScanned) : 0;
+    }
+
     public boolean isAnonymous() {
         return owner == null && !isExample;
     }
