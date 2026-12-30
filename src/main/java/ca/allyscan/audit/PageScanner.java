@@ -9,11 +9,16 @@ import com.google.gson.JsonObject;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.CDPSession;
+import com.microsoft.playwright.Frame;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.Response;
+import com.microsoft.playwright.TimeoutError;
+import com.microsoft.playwright.options.LoadState;
 import com.microsoft.playwright.options.ServiceWorkerPolicy;
+import com.microsoft.playwright.options.WaitForSelectorState;
+import com.microsoft.playwright.options.WaitUntilState;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +39,11 @@ import java.util.regex.Pattern;
 public class PageScanner implements AutoCloseable {
 
     private static final double NAVIGATION_TIMEOUT_MILLIS = 30_000;
+    // Once a site has answered, a slow page is usually our own doing: when Fly holds the server to a
+    // sixteenth of a CPU, an ordinary page needs most of a minute.
+    private static final double PAGE_TIMEOUT_MILLIS = 90_000;
+    private static final double LEFTOVER_FILES_TIMEOUT_MILLIS = 30_000;
+    private static final double FRAME_TIMEOUT_MILLIS = 5_000;
     // The live server has 1 GB for everything. The full check of one 3,000-element page needed
     // more than that, and the whole site froze; pages this big always get the lighter check.
     private static final int LARGE_PAGE_ELEMENTS = 1_500;
@@ -66,13 +76,37 @@ public class PageScanner implements AutoCloseable {
         Page page = guarded.page();
         try {
             skipOversizedImages(page);
-            page.navigate(url, new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MILLIS));
+            load(page, url, LEFTOVER_FILES_TIMEOUT_MILLIS);
             guarded.throwIfRedirectBlocked();
             String title = page.title();
             AxeResults results = check(page);
+            // Files can still be arriving during the check, so ask again before using what it read.
+            guarded.throwIfRedirectBlocked();
             return new PageScanResult(title, results);
         } finally {
             page.close();
+        }
+    }
+
+    /**
+     * Opens a page in three steps, each with its own time limit: the site has to answer, then the
+     * HTML and its scripts have to finish. Images and other leftover files get a while too, but one
+     * that never arrives shouldn't cost us the page, so after that we check what is there.
+     */
+    static void load(Page page, String url, double leftoverFilesTimeoutMillis) {
+        page.navigate(url, new Page.NavigateOptions()
+                .setTimeout(NAVIGATION_TIMEOUT_MILLIS)
+                .setWaitUntil(WaitUntilState.COMMIT));
+        page.waitForLoadState(LoadState.DOMCONTENTLOADED, new Page.WaitForLoadStateOptions()
+                .setTimeout(PAGE_TIMEOUT_MILLIS));
+        try {
+            page.waitForLoadState(LoadState.LOAD, new Page.WaitForLoadStateOptions()
+                    .setTimeout(leftoverFilesTimeoutMillis));
+        } catch (TimeoutError stillLoading) {
+            // Checked as it is. But if a script moved us to another page meanwhile, that one's HTML
+            // may be half read, and checking it would report a clean page that isn't.
+            page.waitForLoadState(LoadState.DOMCONTENTLOADED, new Page.WaitForLoadStateOptions()
+                    .setTimeout(PAGE_TIMEOUT_MILLIS));
         }
     }
 
@@ -134,17 +168,32 @@ public class PageScanner implements AutoCloseable {
     /**
      * The lighter check returns the details of violations only (all a report uses) and roughly
      * halves the memory a big page needs, but it can't see inside embedded frames. So it runs where
-     * that costs nothing, on pages without frames, and on pages too large for the full check.
+     * that costs nothing, on pages without frames, on pages too large for the full check, and on
+     * pages with a frame that hasn't loaded: the full check would wait for that frame forever, and
+     * with one worker that means no more scans for anyone.
      */
-    private static AxeResults check(Page page) {
+    static AxeResults check(Page page) {
         AxeBuilder axe = new AxeBuilder(page);
         boolean hasFrames = page.frames().size() > 1;
-        if (!hasFrames || elementCount(page) > LARGE_PAGE_ELEMENTS) {
+        if (!hasFrames || elementCount(page) > LARGE_PAGE_ELEMENTS || !allFramesLoaded(page)) {
             AxeRunOptions violationsOnly = new AxeRunOptions();
             violationsOnly.setResultTypes(List.of("violations"));
             axe.options(violationsOnly).setLegacyMode(true);
         }
         return axe.analyze();
+    }
+
+    private static boolean allFramesLoaded(Page page) {
+        try {
+            for (Frame frame : page.frames()) {
+                frame.waitForSelector(":root", new Frame.WaitForSelectorOptions()
+                        .setState(WaitForSelectorState.ATTACHED)
+                        .setTimeout(FRAME_TIMEOUT_MILLIS));
+            }
+            return true;
+        } catch (PlaywrightException notLoadedOrGone) {
+            return false;
+        }
     }
 
     private static int elementCount(Page page) {

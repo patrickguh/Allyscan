@@ -131,6 +131,31 @@ class ScanQueueTest {
         assertFalse(report.contains("This report is incomplete"));
     }
 
+    @Test
+    void aScanThatRunsOutOfTimeKeepsThePagesItHas() throws Exception {
+        UUID id = queueJob();
+        PageScanResult good = resultWithOneIssue();
+        doReturn(List.of("https://shop.test/", "https://shop.test/late")).when(service).discoverPages(any(), any());
+        when(scanner.scan(any())).thenReturn(good);
+
+        new ScanWorker(service, Duration.ZERO).pollOnce();
+
+        verify(scanner, never()).scan("https://shop.test/late");
+        assertEquals(ScanStatus.DONE, job(id).getStatus());
+        assertTrue(openReport(id).contains("1 of 2"));
+    }
+
+    @Test
+    void aFailedScanThatUsedUpItsTimeIsNotRetried() {
+        UUID id = queueJob();
+        doReturn(List.of("https://shop.test/", "https://shop.test/late")).when(service).discoverPages(any(), any());
+        when(scanner.scan(any())).thenThrow(new IllegalStateException("too slow"));
+
+        new ScanWorker(service, Duration.ZERO).pollOnce();
+
+        assertEquals(ScanStatus.FAILED, job(id).getStatus());
+    }
+
     /** queueJob() dates jobs long ago, and a guest report is only shown for an hour. */
     private String openReport(UUID id) throws Exception {
         jdbc.update("UPDATE scan_jobs SET created_at = now() WHERE id = ?", id);

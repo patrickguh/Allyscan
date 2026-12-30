@@ -1,5 +1,6 @@
 package ca.allyscan.audit;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import java.time.Duration;
@@ -9,20 +10,31 @@ import org.slf4j.LoggerFactory;
 @Component
 public class ScanWorker {
 
-    // Generous enough that a full 20-page crawl is never mistaken for a hung job
-    // and re-queued out from under the worker still running it.
-    private static final Duration STALE_TIMEOUT = Duration.ofMinutes(15);
+    // One worker serves everyone, so a very slow site has to make way eventually. The pages it
+    // didn't get to are reported as missing.
+    private static final Duration SCAN_TIME_LIMIT = Duration.ofMinutes(20);
+    // Longer than a scan should run (the limit plus one last slow page), so it isn't mistaken for
+    // a hung job and re-queued out from under the worker still running it.
+    private static final Duration STALE_TIMEOUT = Duration.ofMinutes(25);
 
     private final ScanService scanService;
+    private final Duration timeLimit;
     private static final Logger log = LoggerFactory.getLogger(ScanWorker.class);
 
+    @Autowired
     public ScanWorker(ScanService scanService) {
+        this(scanService, SCAN_TIME_LIMIT);
+    }
+
+    ScanWorker(ScanService scanService, Duration timeLimit) {
         this.scanService = scanService;
+        this.timeLimit = timeLimit;
     }
 
     @Scheduled(fixedDelay = 2000)
     public void pollOnce() {
         scanService.claimNextJob().ifPresent(job -> {
+            long startedAt = System.nanoTime();
             try {
                 int scanned = 0;
                 int found;
@@ -32,6 +44,10 @@ public class ScanWorker {
                     scanService.recordDiscoveredPageCount(job.getId(), found);
 
                     for (String url : urls) {
+                        if (!url.equals(urls.get(0)) && isOutOfTime(startedAt)) {
+                            log.warn("Job {} ran out of time after {} of {} pages", job.getId(), scanned, found);
+                            break;
+                        }
                         try {
                             scanService.storeResults(job.getId(), url, scanner.scan(url));
                             scanned++;
@@ -48,7 +64,12 @@ public class ScanWorker {
                 }
             } catch (Exception e) {
                 log.warn("Scan job {} failed: {}", job.getId(), e.getMessage());
-                scanService.recordFailure(job.getId(), e.getMessage());
+                if (isOutOfTime(startedAt)) {
+                    // A retry would go first again and could keep everyone else waiting just as long.
+                    scanService.recordFinalFailure(job.getId(), e.getMessage());
+                } else {
+                    scanService.recordFailure(job.getId(), e.getMessage());
+                }
                 return; // re-queued or FAILED - never fall through to DONE
             }
 
@@ -57,6 +78,10 @@ public class ScanWorker {
             // one view to spend.
             scanService.markDone(job.getId());
         });
+    }
+
+    private boolean isOutOfTime(long startedAt) {
+        return System.nanoTime() - startedAt > timeLimit.toNanos();
     }
 
     @Scheduled(fixedDelay = 30000)

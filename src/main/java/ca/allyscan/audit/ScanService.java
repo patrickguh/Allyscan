@@ -127,6 +127,13 @@ public class ScanService {
     }
 
     @Transactional
+    public void recordFinalFailure(UUID jobId, String message) {
+        ScanJob job = scanJobRepository.findById(jobId).orElseThrow();
+        job.incrementAttempts();
+        job.markFailed(message);
+    }
+
+    @Transactional
     public void reapStaleRunningJobs(Duration timeout) {
         OffsetDateTime cutoff = OffsetDateTime.now().minus(timeout);
         scanJobRepository.findByStatusAndStartedAtBefore(ScanStatus.RUNNING, cutoff)
