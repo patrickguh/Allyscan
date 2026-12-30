@@ -9,6 +9,7 @@ import com.google.gson.JsonObject;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.CDPSession;
+import com.microsoft.playwright.Frame;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.PlaywrightException;
@@ -16,6 +17,7 @@ import com.microsoft.playwright.Response;
 import com.microsoft.playwright.TimeoutError;
 import com.microsoft.playwright.options.LoadState;
 import com.microsoft.playwright.options.ServiceWorkerPolicy;
+import com.microsoft.playwright.options.WaitForSelectorState;
 import com.microsoft.playwright.options.WaitUntilState;
 
 import java.util.List;
@@ -41,6 +43,7 @@ public class PageScanner implements AutoCloseable {
     // sixteenth of a CPU, an ordinary page needs most of a minute.
     private static final double PAGE_TIMEOUT_MILLIS = 90_000;
     private static final double LEFTOVER_FILES_TIMEOUT_MILLIS = 30_000;
+    private static final double FRAME_TIMEOUT_MILLIS = 5_000;
     // The live server has 1 GB for everything. The full check of one 3,000-element page needed
     // more than that, and the whole site froze; pages this big always get the lighter check.
     private static final int LARGE_PAGE_ELEMENTS = 1_500;
@@ -100,7 +103,10 @@ public class PageScanner implements AutoCloseable {
             page.waitForLoadState(LoadState.LOAD, new Page.WaitForLoadStateOptions()
                     .setTimeout(leftoverFilesTimeoutMillis));
         } catch (TimeoutError stillLoading) {
-            // Checked as it is.
+            // Checked as it is. But if a script moved us to another page meanwhile, that one's HTML
+            // may be half read, and checking it would report a clean page that isn't.
+            page.waitForLoadState(LoadState.DOMCONTENTLOADED, new Page.WaitForLoadStateOptions()
+                    .setTimeout(PAGE_TIMEOUT_MILLIS));
         }
     }
 
@@ -162,17 +168,32 @@ public class PageScanner implements AutoCloseable {
     /**
      * The lighter check returns the details of violations only (all a report uses) and roughly
      * halves the memory a big page needs, but it can't see inside embedded frames. So it runs where
-     * that costs nothing, on pages without frames, and on pages too large for the full check.
+     * that costs nothing, on pages without frames, on pages too large for the full check, and on
+     * pages with a frame that hasn't loaded: the full check would wait for that frame forever, and
+     * with one worker that means no more scans for anyone.
      */
-    private static AxeResults check(Page page) {
+    static AxeResults check(Page page) {
         AxeBuilder axe = new AxeBuilder(page);
         boolean hasFrames = page.frames().size() > 1;
-        if (!hasFrames || elementCount(page) > LARGE_PAGE_ELEMENTS) {
+        if (!hasFrames || elementCount(page) > LARGE_PAGE_ELEMENTS || !allFramesLoaded(page)) {
             AxeRunOptions violationsOnly = new AxeRunOptions();
             violationsOnly.setResultTypes(List.of("violations"));
             axe.options(violationsOnly).setLegacyMode(true);
         }
         return axe.analyze();
+    }
+
+    private static boolean allFramesLoaded(Page page) {
+        try {
+            for (Frame frame : page.frames()) {
+                frame.waitForSelector(":root", new Frame.WaitForSelectorOptions()
+                        .setState(WaitForSelectorState.ATTACHED)
+                        .setTimeout(FRAME_TIMEOUT_MILLIS));
+            }
+            return true;
+        } catch (PlaywrightException notLoadedOrGone) {
+            return false;
+        }
     }
 
     private static int elementCount(Page page) {
