@@ -71,7 +71,12 @@ Key decisions and why:
   as the same site, and writes each address one way so no page is scanned twice.
 - **Retry + reaper, not just try/once.** `attempts` tracks retries (max 3
   before `FAILED`); `reapStaleRunningJobs` recovers jobs stuck in `RUNNING`
-  for more than 15 minutes, which happens if a worker crashes mid-scan.
+  for more than 25 minutes, which happens if a worker crashes mid-scan.
+- **A slow page is waited for, but not forever.** The live server is guaranteed only a
+  sixteenth of a CPU, so an ordinary page can take most of a minute to open. A page gets
+  30 seconds to answer, 90 for its HTML and scripts, and 30 more for leftover files, which
+  it can do without. After 20 minutes a scan opens no more pages and reports the rest as
+  missing, so one site can't hold up everyone else's scans.
 - **WCAG criteria come from axe-core's own tags.** axe tags each rule with
   compact criterion tags (`wcag143` → 1.4.3, `wcag1410` → 1.4.10);
   `WcagCriterion` parses them and sorts numerically, so the report's index
