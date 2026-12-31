@@ -38,7 +38,7 @@ public class EmailService {
         }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(from);
+            message.setFrom("Allyscan <" + from + ">");
             message.setTo(toEmail);
             message.setSubject("Your Allyscan password reset code");
             message.setText("Your password reset code is: " + code

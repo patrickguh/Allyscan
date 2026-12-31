@@ -72,7 +72,7 @@ class EmailServiceTest {
                     context.getBean(EmailService.class).sendPasswordResetCode("owner@example.com", "123456"));
 
             String email = received.get(10, TimeUnit.SECONDS);
-            assertTrue(email.contains("From: allyscan@example.com"), email);
+            assertTrue(email.contains("From: Allyscan <allyscan@example.com>"), email);
             assertTrue(email.contains("To: owner@example.com"), email);
             assertTrue(email.contains("123456"), email);
         }
